@@ -355,7 +355,18 @@ function card(r,i){
   <div class="foot"><span>Setup score <b style="color:var(--ink)">${esc(r.score)}</b>/100</span><a class="b blue" href="#${anchor(r)}">Details</a></div>
 </article>`}
 
+// "Hide over $10K limits": would this setup break the 11% position cap or the 1% max loss in a $10,000 account?
+const SMALL=10000;
+const money1=t=>{const m=String(t||'').match(/\$([\d,]+(?:\.\d+)?)/);return m?Number(m[1].replace(/,/g,'')):null};
+function fitsSmall(r){
+  const c=(Array.isArray(r.checks)?r.checks:[]).find(x=>/cap|Max loss/.test(x[1]||''));
+  if(c&&/Max loss/.test(c[1])){const v=money1(c[2]);return v==null||v<=SMALL*(SCAN?.rules?.note_max_loss_pct??1)/100}
+  const v=c?money1(c[2]):(priced(r)&&cb(r)!=null?cb(r)*100:null);return v==null||v<=SMALL*CAP/100}
+let hideBig=store.get('hideBig')===true;
 function finder(){
+  const all=trades,trades_=hideBig?all.filter(fitsSmall):all,nBig=all.length-all.filter(fitsSmall).length;
+  return finderView(trades_,nBig)}
+function finderView(trades,nBig){
   const ranked=[...trades].sort((a,b)=>b.score-a.score);
   const defs=[['all','All'],['ready','Ready'],['verify','Verify WITI'],['watch','Close'],['blocked','Blocked']];
   const KINDS=[['any','All types'],['gh','Great Harvest'],['dh','Double Harvest'],['note','Structured Note']];
@@ -373,7 +384,8 @@ function finder(){
     <div class="st"><small>Ready</small><b style="color:var(--green)">${trades.filter(r=>tone(r)==='ready').length}</b></div>
     ${DEMO&&!DESK.showAccount?'':`<div class="st"><small>Buying power free</small><b>${SCAN&&mode==='live'&&SCAN.buyingPower!=null?k$(SCAN.buyingPower):'—'}</b></div>`}
   </div></div>
-  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}</div>
+  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}
+    <button type="button" class="f" data-big="1" aria-pressed="${hideBig}" title="Hide setups over the 11% position cap or 1% max loss for a $10,000 account">${hideBig?'✓ ':''}Hide over $10K limits · ${nBig}</button></div>
   <div class="bar" role="group" aria-label="Filter trades">${defs.map(([id,l])=>`<button type="button" class="f" data-f="${id}" aria-pressed="${filter===id}">${l} · ${id==='all'?pool.length:pool.filter(r=>tone(r)===id).length}</button>`).join('')}
     <div class="key"><span><span class="dot" style="background:#3FB950"></span>Ready: passes every rule</span><span><span class="dot" style="background:#6CB6FF"></span>Check the weekly chart</span><span><span class="dot" style="background:#E3A13B"></span>Close, one thing off</span><span><span class="dot" style="background:#FF7B72"></span>Blocked</span></div></div>
   <div class="grid">${shown.map(r=>card(r,ranked.indexOf(r))).join('')||`<div class="empty">No ${kindF==='any'?'trades':esc(KINDS.find(k=>k[0]===kindF)[1])+' trades'} in this group today.</div>`}</div>
@@ -882,21 +894,13 @@ function reqLine(){const q=MAC.req;if(!q||!q.status)return '';const t=x=>x?new D
   if(q.status==='error')return esc(q.error||'Your iMac couldn’t run it.');
   if(q.status==='done')return age<60?`Updated by your iMac at ${t(q.doneAt)}.${q.note?' '+esc(q.note):''}`:'';return ''}
 const fromMac=()=>MAC.brief?.remote&&(MAC.state==='none'||MAC.state==='install');
-function phoneSpeak(){
-  const ss=window.speechSynthesis;if(!ss){MAC.msg.phone='This phone’s browser can’t read aloud.';return render()}
-  if(ss.speaking){ss.cancel();MAC.speaking=false;return render()}
-  const B=MAC.brief;const txt=(B.spoken||[stripMd(B.header.split('\n')[0]),...B.sections.map(x=>stripMd(x.title.replace(/^\S+\s/,''))+'. '+(x.error?stripMd(x.error):stripMd((x.text||'').replace(/^[→•]\s*/gm,'')).replace(/\n+/g,'. ')))].join('. '));
-  const clean=txt.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').replace(/\.\s*\./g,'.');
-  const parts=clean.match(/[^.!?]+[.!?]*/g)||[clean];MAC.speaking=true;render();
-  parts.forEach((t,i)=>{const u=new SpeechSynthesisUtterance(t.trim());u.lang='en-US';if(i===parts.length-1)u.onend=u.onerror=()=>{MAC.speaking=false;render()};ss.speak(u)})}
 const reqBusy=k=>MAC.req&&MAC.req.kind===k&&(MAC.req.status==='asked'||MAC.req.status==='running')&&(Date.now()-Date.parse(MAC.req.askedAt||0))<(k==='bot'?20:10)*60e3;
 const phoneTabBar=(k,label,info)=>{const busy=reqBusy(k),other=!busy&&['brief','positions','bot','ohw'].some(x=>x!==k&&reqBusy(x)),rl=MAC.req&&(MAC.req.kind===k||other)?reqLine()+(other?' This button works again once that’s done.':''):'';
   return `<div class="bar"><button class="b" type="button" data-phone="${k}" ${busy||other?'disabled':''}>${busy?'Running on your iMac…':label}</button>
   <span class="fine" role="status">${rl?rl+' ':''}${info} Your iMac runs it: it needs to be on with Harvest Desk open.</span></div>`};
 const remoteBar=what=>{const pos=what!=='Read-only copy',busy=MAC.req&&(MAC.req.status==='asked'||MAC.req.status==='running')&&(Date.now()-Date.parse(MAC.req.askedAt||0))<10*60e3,rl=reqLine();
-  return `<div class="bar"><button class="b" type="button" data-phone="${pos?'pos':'brief'}" ${busy?'disabled':''}>${busy?'Running on your iMac…':pos?'Refresh positions':'Run briefing'}</button>${pos?'':`<button class="b blue" type="button" data-phone="speak">${MAC.speaking?'Stop reading':'Read aloud'}</button>`}
+  return `<div class="bar"><button class="b" type="button" data-phone="${pos?'pos':'brief'}" ${busy?'disabled':''}>${busy?'Running on your iMac…':pos?'Refresh positions':'Run briefing'}</button>
   <span class="fine" role="status">${rl?rl+' ':''}${pos?'Positions':'Briefing'} from your iMac, ${esc(MAC.brief.at.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}. Your iMac runs it: it needs to be on with Harvest Desk open.</span></div>`};
-async function briefSpeak(){MAC.busy.speak=true;MAC.msg.brief='Reading aloud…';render();const r=await jarvis('speak',[],MAC.brief.spoken||'');MAC.busy.speak=false;MAC.msg.brief=r.code===0?'Done.':'Voice didn’t work: '+lastErr(r);render()}
 async function briefPost(){MAC.confirmPost=false;MAC.busy.post=true;MAC.msg.brief='Posting to Discord…';render();const r=await jarvis('post',[],JSON.stringify(MAC.brief));MAC.busy.post=false;MAC.msg.brief=r.code===0?'Posted to #morning-briefing.':'Didn’t post: '+lastErr(r);render()}
 function signIn(flag){macRun('/usr/bin/osascript',['-e','on run argv','-e','tell application "Terminal"','-e','activate','-e','do script (quoted form of item 1 of argv) & " " & item 2 of argv','-e','end tell','-e','end run',P.jarvis()+'/jarvis.sh',flag]).then(r=>{if(r.code!==0){MAC.msg.brief='Couldn’t open Terminal: '+lastErr(r);render()}})}
 
@@ -1062,7 +1066,6 @@ function todayView(){
   const head=`<div class="top"><div><h1>${B?mdLine(B.header.split('\n')[0]):'Today’s briefing'}</h1><p class="sub">${B?'From Jarvis, '+B.at.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'Jarvis reads your accounts, Option Harvest, calendar and email and puts the morning together. Read-only.'}</p></div></div>`;
   if(gate&&!fromMac())return head+gate;
   const bar=fromMac()?remoteBar('Read-only copy'):`<div class="bar"><button class="b" type="button" data-mac="brief" ${busy?'disabled':''}>${MAC.busy.brief?'Running…':'Run briefing'}</button>
-    <button class="b blue" type="button" data-mac="speak" ${!B||busy?'disabled':''}>Read aloud</button>
     <button class="b ghost" type="button" data-mac="post" ${!B||busy?'disabled':''}>Post to Discord</button>
     <span class="key"><button class="f" type="button" data-mac="etrade">Approve E*TRADE for today</button><button class="f" type="button" data-mac="ohlogin">Sign in to Option Harvest</button></span></div>
     ${MAC.confirmPost?`<div class="sec confirm"><b>Post this briefing to #morning-briefing?</b><span><button class="b" type="button" data-mac="postyes">Post it</button> <button class="b ghost" type="button" data-mac="postno">Cancel</button></span></div>`:''}
@@ -1117,7 +1120,6 @@ function macClick(e){
     if(a==='ohw')return ohwRead();
     if(a==='wake')return wakeSetup(store.get('wakeOn')?'off':'on');
     if(a==='ohwsend'){const w=MAC.ohw||store.get('ohw');if(!w||!w.tickers.length)return;MAC.busy.ohws=true;MAC.msg.ohw='Sending to the morning scan…';render();return ohwSend(w.tickers,true).then(m=>{MAC.busy.ohws=false;MAC.msg.ohw=m;render()})}
-    if(a==='speak')return briefSpeak();
     if(a==='post'){MAC.confirmPost=true;return render()}
     if(a==='postyes')return briefPost();
     if(a==='postno'){MAC.confirmPost=false;return render()}
@@ -1150,7 +1152,6 @@ app.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('tr[tabi
 app.addEventListener('input',e=>{if(e.target.id==='etcode'){MAC.etcode=e.target.value;return}if(e.target.id==='ohq'){const F={...(store.get('ohwF')||{}),q:e.target.value};store.set('ohwF',F);const pos=e.target.selectionStart;render();const q=document.getElementById('ohq');q.focus();q.setSelectionRange(pos,pos);return}if(e.target.id==='zq'){zQuery=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('zq');q.focus();q.setSelectionRange(pos,pos)}});
 app.addEventListener('click',e=>{
   if(macClick(e)!==undefined||e.target.closest('[data-mac],[data-sec],[data-pick],[data-ztk],[data-pos]'))return;
-  if(e.target.closest('[data-phone="speak"]'))return phoneSpeak();
   if(e.target.closest('[data-phone="brief"]'))return phoneAsk('brief');
   if(e.target.closest('[data-phone="pos"]'))return phoneAsk('positions');
   if(e.target.closest('[data-phone="bot"]'))return phoneAsk('bot');
@@ -1176,6 +1177,7 @@ app.addEventListener('click',e=>{
   if(zf){zFilter=zf.dataset.zf;store.set('zfilter',zFilter);render();document.querySelector(`[data-zf="${zFilter}"]`)?.focus();return}
   const f=e.target.closest('[data-f]');
   const kf=e.target.closest('[data-k]');
+  if(e.target.closest('[data-big]')){hideBig=!hideBig;store.set('hideBig',hideBig);render();document.querySelector('[data-big]')?.focus();return}
   if(kf){kindF=kf.dataset.k;store.set('kindF',kindF);render();document.querySelector(`[data-k="${kindF}"]`)?.focus();return}
   if(f){filter=f.dataset.f;store.set('filter',filter);render();document.querySelector(`[data-f="${filter}"]`)?.focus();return}
 });
