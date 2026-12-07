@@ -130,6 +130,7 @@ def test_no_size_limit(monkeypatch, tmp_path):
     cfg["scan"]["oh_watchlist_file"] = "no_such_file.txt"
     cfg["scan"]["watchlist"] = ["sofi"]
     cfg["account"]["portfolio_value"] = 100
+    cfg["account"]["size_rules"] = True
     limited = asyncio.run(scan.run(cfg))
     free = lambda cards: all("not checked" in l for c in cards for _, l, _ in c["checks"] if "cap" in l or "Max loss" in l)
     assert not free(limited["trades"]) and free(limited["noSizeLimit"])
