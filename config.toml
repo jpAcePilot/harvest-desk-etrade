@@ -10,8 +10,9 @@ provider = "etrade"
 [account]
 # Used only if the scan can't read your account value from E*TRADE (for example before today's approval).
 portfolio_value = 100000
-# No account-size limit: setups are judged on the strategy rules only (no 11% position cap, no 1% max loss).
-# Set to true to apply those two limits to your account value.
+# Account size: false = no limit. Every setup that passes the strategy rules shows; one that's over the
+# 11% position cap or the 1% max loss is flagged in amber as "your call", with how much it ties up and its
+# share of your account. true = those setups are held back as "Over size cap".
 size_rules = false
 
 [rules]
