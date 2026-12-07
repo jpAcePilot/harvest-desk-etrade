@@ -302,7 +302,12 @@ const legsLong=r=>r.kind==='note'?`Sell ${strike(r.put)} put · Buy ${strike(r.l
 const ck=s=>({mark:s==='ok'?'✓':s==='warn'?'!':'✕',fg:s==='ok'?'#3FB950':s==='warn'?'#E3A13B':'#FF7B72',bg:s==='ok'?'rgba(63,185,80,0.12)':s==='warn'?'rgba(227,161,59,0.12)':'rgba(255,123,114,0.12)'});
 const ruleOk=r=>Array.isArray(r.checks)?(r.checks.some(c=>c[0]==='fail'&&!/Earnings|cap|Max loss|WITI|zone/i.test(c[1]))?'fail':'ok'):!priced(r)?'warn':r.kind==='note'?((r.p-r.put)/r.p>=.15&&r.ret>=80?'ok':'fail'):(r.ret>=16&&r.credit>=(r.cl-r.cs)?'ok':'fail');
 const checks=r=>[['Rules',ruleOk(r)],['Zone',r.zone||'ok'],['Earnings',r.earnBlock?'fail':r.earn?'warn':'ok'],['Size cap',r.size||'ok']];
-const anchor=r=>'trade-'+String(r.t).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+const anchor=r=>'trade-'+String(r.t).toLowerCase().replace(/[^a-z0-9]+/g,'-')+(r.v?'-sn-'+r.v:'');
+// Structured Notes in two groups: near = around 45 days (the 45–53 entry window), far = further out.
+const SN_SPLIT=53;
+const snGroup=key=>trades.flatMap(r=>r.sn?(r.sn[key]?[{...r.sn[key],v:key,notes:r.notes}]:[])
+  :(r.kind==='note'&&r.s!=='Not priced'&&(key==='near'?r.days<=SN_SPLIT:r.days>SN_SPLIT)?[{...r,v:key}]:[]));
+const allTrades=()=>[...trades,...snGroup('near'),...snGroup('far')];
 const tone=r=>C[r.tone]?r.tone:'watch';
 function span(r,extra=[]){const vals=[r.zl,r.zh,r.p,...extra].filter(v=>v!=null);const lo=Math.min(...vals)*0.97,hi=Math.max(...vals)*1.03;return v=>Math.round((v-lo)/(hi-lo)*1000)/10}
 
@@ -371,10 +376,14 @@ function fitsSmall(r){
 function finder(){
   const ranked=[...trades].sort((a,b)=>b.score-a.score);
   const defs=[['all','All'],['ready','Ready'],['verify','Verify WITI'],['watch','Close'],['blocked','Blocked']];
-  const KINDS=[['any','All types'],['gh','Great Harvest'],['dh','Double Harvest'],['note','Structured Note']];
+  const KINDS=[['any','All types'],['gh','Great Harvest'],['dh','Double Harvest'],['near','SN ~45 DTE'],['far','SN over 45 DTE']];
+  if(!KINDS.some(k=>k[0]===kindF))kindF='any';
+  const isSN=k=>k==='near'||k==='far';
   const ofKind=r=>kindF==='any'||(r.kind===kindF&&r.s!=='Not priced');
-  const pool=trades.filter(ofKind);
-  const shown=ranked.filter(ofKind).filter(r=>filter==='all'||tone(r)===filter);
+  const kindCount=id=>id==='any'?trades.length:isSN(id)?snGroup(id).length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length;
+  const pool=isSN(kindF)?snGroup(kindF):trades.filter(ofKind);
+  const order=isSN(kindF)?[...pool].sort((a,b)=>b.score-a.score):ranked;
+  const shown=order.filter(r=>isSN(kindF)||ofKind(r)).filter(r=>filter==='all'||tone(r)===filter);
   const near=trades.filter(r=>r.p<=r.zh*1.02).length;
   const etrNote=ETR?(()=>{const pt=new Date(new Date().toLocaleString('en-US',{timeZone:'America/Los_Angeles'})),wd=pt.getDay(),
       today=pt.getFullYear()+'-'+String(pt.getMonth()+1).padStart(2,'0')+'-'+String(pt.getDate()).padStart(2,'0');
@@ -386,10 +395,10 @@ function finder(){
     <div class="st"><small>Ready</small><b style="color:var(--green)">${trades.filter(r=>tone(r)==='ready').length}</b></div>
     ${DEMO&&!DESK.showAccount?'':`<div class="st"><small>Buying power free</small><b>${SCAN&&mode==='live'&&SCAN.buyingPower!=null?k$(SCAN.buyingPower):'—'}</b></div>`}
   </div></div>
-  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}</div>
+  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${kindCount(id)}</button>`).join('')}</div>
   <div class="bar" role="group" aria-label="Filter trades">${defs.map(([id,l])=>`<button type="button" class="f" data-f="${id}" aria-pressed="${filter===id}">${l} · ${id==='all'?pool.length:pool.filter(r=>tone(r)===id).length}</button>`).join('')}
     <div class="key"><span><span class="dot" style="background:#3FB950"></span>Ready: passes every rule</span><span><span class="dot" style="background:#6CB6FF"></span>Check the weekly chart</span><span><span class="dot" style="background:#E3A13B"></span>Close, one thing off</span><span><span class="dot" style="background:#FF7B72"></span>Blocked</span></div></div>
-  <div class="grid">${shown.map(r=>card(r,ranked.indexOf(r))).join('')||`<div class="empty">No ${kindF==='any'?'trades':esc(KINDS.find(k=>k[0]===kindF)[1])+' trades'} in this group today.</div>`}</div>
+  <div class="grid">${shown.map(r=>card(r,order.indexOf(r))).join('')||`<div class="empty">No ${kindF==='any'?'trades':esc(KINDS.find(k=>k[0]===kindF)[1])+' trades'} in this group today.</div>`}</div>
   <p class="fine">${usingSample?'Sample data. ':''}${mode==='live'&&SCAN.problems.length?'Skipped: '+esc(SCAN.problems.map(cleanProblem).join('; '))+'. ':''}The bot finds zones; you verify them on the weekly chart before any trade.</p>`}
 
 function bigRuler(r){
@@ -1139,7 +1148,7 @@ function render(){
   if(DEMO){for(const id of ['nToday','nBot','nPositions','scanBtn','appBtn']){const el=document.getElementById(id);if(el){el.hidden=true;el.style.display='none'}}if(/^(today|bot|positions)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
   if(ETR){for(const id of ['nToday','nBot']){const el=document.getElementById(id);if(el)el.hidden=true}if(/^(today|bot)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
   const h=location.hash.slice(1)||'finder';
-  const r=trades.find(x=>anchor(x)===h), zr=h.startsWith('zone-')?trades.find(x=>zKey(x.t)===h):null;
+  const r=allTrades().find(x=>anchor(x)===h), zr=h.startsWith('zone-')?trades.find(x=>zKey(x.t)===h):null;
   const page=zr||h==='zones'?'zones':macView(h)?h:h==='alert'?'alert':'finder';
   [['nToday','today'],['nFinder','finder'],['nBot','bot'],['nZones','zones'],['nPositions','positions'],['nOhw','ohwatch'],['nAlert','alert']].forEach(([id,p])=>document.getElementById(id)[page===p?'setAttribute':'removeAttribute']('aria-current','page'));
   document.getElementById('scanTxt').textContent=(macView(h)&&MAC.bot&&MAC.bot.when?'WITI bot scan '+whenTxt(MAC.bot.when):mode==='live'?'Cloud scan '+SCAN.scannedLabel:'Sample data · Fri Dec 4');;document.getElementById('scanTxt').title=document.getElementById('scanTxt').textContent

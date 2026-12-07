@@ -377,68 +377,84 @@ def evaluate(t: TickerInput, portfolio: float | None, rules: Rules) -> dict | No
         return card
     best = min(setups, key=_rank)
 
-    long_note = best.kind == "note" and best.dte >= rules.note_long_dte
-    entry = ((OK, f"Long note {rules.note_long_dte}+ days out", f"{best.dte} days") if long_note else
-             (OK, f"Short note {rules.min_dte}–{rules.note_short_term_max_dte} days out", f"{best.dte} days")
-             if best.kind == "note" else
-             (OK if rules.min_dte <= best.dte <= rules.max_dte else WARN,
-              f"Entry {rules.min_dte}–{rules.max_dte} days out", f"{best.dte} days"))
-    checks = [entry] + best.checks
-    if t.earnings and days_to_earn is not None and 0 <= days_to_earn:
+    def finish(best: Setup, card: dict) -> dict:
+
+        long_note = best.kind == "note" and best.dte >= rules.note_long_dte
+        entry = ((OK, f"Long note {rules.note_long_dte}+ days out", f"{best.dte} days") if long_note else
+                 (OK, f"Short note {rules.min_dte}–{rules.note_short_term_max_dte} days out", f"{best.dte} days")
+                 if best.kind == "note" else
+                 (OK if rules.min_dte <= best.dte <= rules.max_dte else WARN,
+                  f"Entry {rules.min_dte}–{rules.max_dte} days out", f"{best.dte} days"))
+        checks = [entry] + best.checks
+        if t.earnings and days_to_earn is not None and 0 <= days_to_earn:
+            if earn_block:
+                checks.append((FAIL, f"Earnings {t.earnings:%b %-d}, too soon", "wait for the report"))
+            elif best.exp and t.earnings <= best.exp:
+                checks.append((WARN, f"Earnings {t.earnings:%b %-d}, before expiry", "your call: thesis intact?"))
+        size_state = next((s for s, label, _ in checks if "cap" in label or "Max loss" in label), OK)
+        rule_fails = [label for s, label, _ in checks if s == FAIL and "Earnings" not in label and "cap" not in label
+                      and "Max loss" not in label]
+
         if earn_block:
-            checks.append((FAIL, f"Earnings {t.earnings:%b %-d}, too soon", "wait for the report"))
-        elif best.exp and t.earnings <= best.exp:
-            checks.append((WARN, f"Earnings {t.earnings:%b %-d}, before expiry", "your call: thesis intact?"))
-    size_state = next((s for s, label, _ in checks if "cap" in label or "Max loss" in label), OK)
-    rule_fails = [label for s, label, _ in checks if s == FAIL and "Earnings" not in label and "cap" not in label
-                  and "Max loss" not in label]
+            tone, status = "blocked", f"Earnings {t.earnings:%b %-d}"
+        elif rule_fails or size_state == FAIL:
+            tone = "watch"
+            first = (rule_fails or ["Over size cap"])[0]
+            status = ("Check quotes" if "quotes" in first else "Thin return" if "year" in first else "Over size cap" if "cap" in first or "Max loss" in first
+                      else "Moon check fails" if "Moon" in first else "Outside zone")
+        elif zone_state == WARN:
+            tone, status = "verify", "Verify WITI"
+        else:
+            tone, status = "ready", "Ready"
 
-    if earn_block:
-        tone, status = "blocked", f"Earnings {t.earnings:%b %-d}"
-    elif rule_fails or size_state == FAIL:
-        tone = "watch"
-        first = (rule_fails or ["Over size cap"])[0]
-        status = ("Check quotes" if "quotes" in first else "Thin return" if "year" in first else "Over size cap" if "cap" in first or "Max loss" in first
-                  else "Moon check fails" if "Moon" in first else "Outside zone")
-    elif zone_state == WARN:
-        tone, status = "verify", "Verify WITI"
-    else:
-        tone, status = "ready", "Ready"
+        iv = next((r.put_iv for r in sorted(rows_of[id(best)], key=lambda r: abs(r.strike - (best.cost_basis or best.put)))
+                   if r.put_iv), None)
+        win = prob_above(t.price, best.cost_basis or best.put, iv, best.dte)
 
-    iv = next((r.put_iv for r in sorted(rows_of[id(best)], key=lambda r: abs(r.strike - (best.cost_basis or best.put)))
-               if r.put_iv), None)
-    win = prob_above(t.price, best.cost_basis or best.put, iv, best.dte)
+        floor = (rules.note_min_annualized_long if long_note else rules.note_min_annualized_short) if best.kind == "note" \
+            else rules.harvest_min_annualized
+        score = 50 + min(25, (best.ret - floor) * (0.25 if best.kind == "note" else 1))
+        score -= 15 * sum(1 for s, _, _ in checks if s == FAIL)
+        score -= 5 * sum(1 for s, _, _ in checks if s == WARN)
+        if win:
+            score += (win - 0.7) * 50
+        score = int(max(0, min(100, round(score))))
+        if tone == "ready":
+            score = max(score, 70)
+        elif score >= 70:
+            score = 69
 
-    floor = (rules.note_min_annualized_long if long_note else rules.note_min_annualized_short) if best.kind == "note" \
-        else rules.harvest_min_annualized
-    score = 50 + min(25, (best.ret - floor) * (0.25 if best.kind == "note" else 1))
-    score -= 15 * sum(1 for s, _, _ in checks if s == FAIL)
-    score -= 5 * sum(1 for s, _, _ in checks if s == WARN)
-    if win:
-        score += (win - 0.7) * 50
-    score = int(max(0, min(100, round(score))))
-    if tone == "ready":
-        score = max(score, 70)
-    elif score >= 70:
-        score = 69
+        note_bits = []
+        if best.kind != "note" and best.cost_basis is not None:
+            note_bits.append(f"Cost basis {money(best.cost_basis)} {'sits inside' if z.bottom <= best.cost_basis <= z.top else 'is below' if best.cost_basis < z.bottom else 'is above'} the WITI.")
+        if best.kind == "note":
+            note_bits.append(f"Sold put {strike_txt(best.put)} is {(t.price - best.put) / t.price * 100:.1f}% under today's price.")
+        for s, label, detail in checks:
+            if s == FAIL:
+                note_bits.append(f"Fails: {label.lower()} ({detail}).")
+        note_bits += zone_notes
 
-    note_bits = []
-    if best.kind != "note" and best.cost_basis is not None:
-        note_bits.append(f"Cost basis {money(best.cost_basis)} {'sits inside' if z.bottom <= best.cost_basis <= z.top else 'is below' if best.cost_basis < z.bottom else 'is above'} the WITI.")
-    if best.kind == "note":
-        note_bits.append(f"Sold put {strike_txt(best.put)} is {(t.price - best.put) / t.price * 100:.1f}% under today's price.")
-    for s, label, detail in checks:
-        if s == FAIL:
-            note_bits.append(f"Fails: {label.lower()} ({detail}).")
-    note_bits += zone_notes
+        card.update(
+            s=best.name, kind=best.kind, put=best.put, cs=best.cs, cl=best.cl, lp=best.lp,
+            credit=best.credit, days=best.dte, exp=f"{best.exp:%b %-d}", expDate=best.exp.isoformat(),
+            tone=tone, status=status, ret=best.ret, score=score,
+            win=f"{win * 100:.0f}%" if win is not None else "—",
+            size=size_state, checks=[list(c) for c in checks], note=" ".join(note_bits),
+            alts=[{"s": s.name + (f" {s.dte}d" if s.kind == "note" else ""), "ret": s.ret, "pass": s.passes}
+                  for s in setups if s is not best],
+        )
+        return card
 
-    card.update(
-        s=best.name, kind=best.kind, put=best.put, cs=best.cs, cl=best.cl, lp=best.lp,
-        credit=best.credit, days=best.dte, exp=f"{best.exp:%b %-d}", expDate=best.exp.isoformat(),
-        tone=tone, status=status, ret=best.ret, score=score,
-        win=f"{win * 100:.0f}%" if win is not None else "—",
-        size=size_state, checks=[list(c) for c in checks], note=" ".join(note_bits),
-        alts=[{"s": s.name + (f" {s.dte}d" if s.kind == "note" else ""), "ret": s.ret, "pass": s.passes}
-              for s in setups if s is not best],
-    )
-    return card
+    out = finish(best, dict(card))
+    # Structured Notes in two groups: around 45 days (the 45–53 entry window) and further out.
+    sn = {}
+    for key, inside in (("near", lambda d: d <= rules.max_dte), ("far", lambda d: d > rules.max_dte)):
+        group = [s for s in setups if s.kind == "note" and inside(s.dte)]
+        if group:
+            n = min(group, key=_rank)
+            v = finish(n, {k: v for k, v in card.items() if k != "notes"})
+            v.pop("alts", None)
+            sn[key] = v
+    if sn:
+        out["sn"] = sn
+    return out

@@ -347,3 +347,17 @@ def test_size_is_your_call_when_limits_are_off():
     assert c["tone"] == "ready" and c["size"] == "warn"
     cap = next(x for x in c["checks"] if "cap" in x[1])
     assert cap[0] == "warn" and "your call" in cap[1] and "% of portfolio" in cap[2]
+
+
+def test_notes_come_in_two_groups_around_45_days_and_further_out():
+    from scanner.trades import TickerInput, evaluate
+    z = find_zones(flat(20, 750) + base_and_departure(20, 750.0) + flat(3, 900, 22))[0]
+    t = TickerInput("MU", 900.0, z, date(2026, 12, 5))
+    t.note_legs = [(date(2027, 1, 22), 48, [StrikeRow(740, None, 9.0), StrikeRow(750, None, 12.10)]),
+                   (date(2027, 6, 18), 195, [StrikeRow(740, None, 20.0), StrikeRow(750, None, 26.0)])]
+    card = evaluate(t, 100_000, R)
+    near, far = card["sn"]["near"], card["sn"]["far"]
+    assert near["kind"] == far["kind"] == "note"
+    assert near["days"] == 48 and far["days"] == 195
+    assert far["checks"][0][1] == "Long note 180+ days out"
+    assert "notes" not in near and "sn" not in near
