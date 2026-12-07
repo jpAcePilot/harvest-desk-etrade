@@ -22,7 +22,7 @@ Ground rules for everything here and for every scheduled task you create:
 
 ## 2. Ask the owner two things (one question each, with choices)
 
-1. What to call the app (default **Harvest Desk**).
+1. What to call the app (default **Angel Harvest Desk**, already set in the page).
 2. Their time zone, if not US Pacific. The scan runs at 6:45 AM Pacific; if they want another time,
    change the two cron lines and the time check at the top of `.github/workflows/scan.yml`.
 
@@ -70,8 +70,8 @@ Replace `{REPO}`, `{DIR}` and `{SLUG}` in the prompts. Use the names given.
 
 ## 5. Point the page at the tasks
 
-1. In `docs/index.html`, edit the JSON in `<script id="desk" type="application/json">`: set `"name"` to the
-   app name, `"alerts"` to the name shown in the Discord preview (e.g. "<name> Alerts"), and
+1. In `docs/index.html`, edit the JSON in `<script id="desk" type="application/json">`: keep `"name"` (or set
+   the name the owner chose), `"alerts"` to the name shown in the Discord preview (e.g. "Angel Harvest Alerts"), and
    `"scanTrigger"`, `"cloudTrigger"`, `"ohwTrigger"` to the IDs of tasks b, d and c. Keep
    `"edition": "etrade"`.
 2. Save the app link for Discord posts: `gh variable set DESK_URL --body "<artifact URL>" -R {REPO}`.

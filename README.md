@@ -1,4 +1,4 @@
-# Harvest Desk (E*TRADE edition)
+# Angel Harvest Desk (E*TRADE edition)
 
 A WITI options scanner for Option Harvest members who trade at E*TRADE.
 

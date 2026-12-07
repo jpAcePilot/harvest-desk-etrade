@@ -1,6 +1,6 @@
-# Harvest Desk (E*TRADE edition): setup
+# Angel Harvest Desk (E*TRADE edition): setup
 
-Harvest Desk scans your Option Harvest watchlist every weekday at 6:45 AM Pacific for WITI zones and
+Angel Harvest Desk scans your Option Harvest watchlist every weekday at 6:45 AM Pacific for WITI zones and
 Great Harvest, Double Harvest and Structured Note setups, posts the best ones to your Discord, and shows
 everything in a private app on your phone and computer, along with your E*TRADE positions and their 21-day
 to-dos.
@@ -45,7 +45,7 @@ No money and no brokerage application are needed.
 ## Part 3: Discord (where the 6:45 AM results post)
 
 1. In Discord, open your server → **Server Settings** → **Integrations** → **Webhooks** → **New Webhook**.
-2. Pick the channel for the alerts (for example #trade-alerts) and name it **Harvest Desk**.
+2. Pick the channel for the alerts (for example #trade-alerts) and name it **Angel Harvest Alerts**.
 3. Click **Copy Webhook URL**. Keep it for part 4.
 
 ## Part 4: Your own copy on GitHub
