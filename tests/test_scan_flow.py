@@ -116,3 +116,26 @@ def test_oh_watchlist_is_added(monkeypatch, tmp_path):
     report = asyncio.run(scan.run(cfg))
     assert report["watched"] == 335 and report["ohWatch"] == ["AAPL", "ZZZQ"]
     assert "OH watchlist (2 tickers, 1 not already on it)" in report["watchlistSource"]
+
+
+
+def test_no_size_limit(monkeypatch, tmp_path):
+    """size_rules = false (Angel's copy): no position-cap or max-loss limit. The demo file always has none."""
+    import json, shutil
+    monkeypatch.setattr(scan, "Tasty", FakeTasty)
+    monkeypatch.setattr(scan, "open_session", fake_session)
+    cfg = scan.load_config()
+    cfg["data"] = {"provider": "tastytrade"}
+    cfg["scan"]["watchlist_file"] = ""
+    cfg["scan"]["oh_watchlist_file"] = "no_such_file.txt"
+    cfg["scan"]["watchlist"] = ["sofi"]
+    cfg["account"]["portfolio_value"] = 100
+    limited = asyncio.run(scan.run(cfg))
+    free = lambda cards: all("not checked" in l for c in cards for _, l, _ in c["checks"] if "cap" in l or "Max loss" in l)
+    assert not free(limited["trades"]) and free(limited["noSizeLimit"])
+    cfg["account"]["size_rules"] = False
+    report = asyncio.run(scan.run(cfg))
+    assert free(report["trades"]) and report["sizeRules"] is False
+    shutil.copy(scan.ROOT / "docs" / "index.html", tmp_path / "index.html")
+    scan.write_report(report, tmp_path)
+    assert json.loads((tmp_path / "scan_free.json").read_text())[0]["t"] == "SOFI"

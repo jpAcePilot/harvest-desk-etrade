@@ -97,9 +97,10 @@ async def run(cfg: dict) -> dict:
             tt.prices(symbols), tt.earnings(symbols), tt.account(),
             tt.weekly_candles(symbols, w.get("lookback_weeks", 260)))
         portfolio = acct.net_liq or cfg["account"]["portfolio_value"]
-        demo_sizes = [float(x) for x in cfg.get("demo", {}).get("account_sizes", [10_000, 1_000_000])]
-        sized: dict[float, list] = {n: [] for n in demo_sizes}
-        cards, problems = [], ([tt.watchlist_note] if getattr(tt, "watchlist_note", "") else [])
+        # size_rules = false: no position-cap or max-loss limit; setups are judged on the strategy rules only
+        size_rules = cfg["account"].get("size_rules", True)
+        graded = portfolio if size_rules else None
+        cards, free_cards, problems = [], [], ([tt.watchlist_note] if getattr(tt, "watchlist_note", "") else [])
         zone_charts: dict[str, dict] = {}
         stack = AsyncExitStack()
         greeks_stream = None
@@ -144,18 +145,16 @@ async def run(cfg: dict) -> dict:
             except Exception as e:
                 problems.append(f"{sym}: option chain failed ({short_error(e)})")
                 log.exception("%s chain", sym)
-            card = evaluate(t, portfolio, rules)
+            card = evaluate(t, graded, rules)
             if card:
-                for n in demo_sizes:  # the same setups graded for other account sizes, for the demo
-                    other = evaluate(t, n, rules)
-                    if other:
-                        sized[n].append(other)
+                free = evaluate(t, None, rules) if size_rules else card  # no size limit, for the demo
+                if free:
+                    free_cards.append(free)
                 cards.append(card)
                 log.info("%s: %s %s score %s", sym, card["status"], card.get("s"), card["score"])
         await stack.aclose()
     cards.sort(key=lambda c: -c["score"])
-    for lst in sized.values():
-        lst.sort(key=lambda c: -c["score"])
+    free_cards.sort(key=lambda c: -c["score"])
     now = datetime.now(ZoneInfo("America/Los_Angeles"))
     return {
         "scannedAt": now.isoformat(timespec="minutes"),
@@ -163,15 +162,12 @@ async def run(cfg: dict) -> dict:
         "watched": len(symbols), "watchlistSource": source, "ohWatch": oh_syms, "netLiq": acct.net_liq, "buyingPower": acct.buying_power,
         "portfolio": portfolio, "rules": {f.name: getattr(rules, f.name) for f in fields(Rules)},
         "problems": problems, "trades": cards, "zones": zone_charts,
-        "sized": {_size_label(n): {"portfolio": n, "trades": lst} for n, lst in sized.items()},
+        "sizeRules": size_rules, "noSizeLimit": free_cards,
     }
 
 
 CHART_WEEKS = 78
 
-
-def _size_label(n: float) -> str:
-    return f"${n / 1e6:g}M" if n >= 1e6 else f"${n / 1e3:g}K"
 
 
 def _ohlc(c) -> list[float]:
@@ -207,9 +203,9 @@ def write_report(report: dict, out_dir: Path = ROOT / "docs") -> Path:
     out_dir.mkdir(exist_ok=True)
     zones = report.get("zones", {})
     (out_dir / "zones.json").write_text(json.dumps(zones, separators=(",", ":")))
-    # the same scan graded for other account sizes, for the view-only demo
-    (out_dir / "scan_sizes.json").write_text(json.dumps(report.get("sized") or {}, separators=(",", ":")))
-    report = {k: v for k, v in report.items() if k not in ("zones", "sized")}
+    # the same scan with no account-size limit, for the view-only demo
+    (out_dir / "scan_free.json").write_text(json.dumps(report.get("noSizeLimit") or [], separators=(",", ":")))
+    report = {k: v for k, v in report.items() if k not in ("zones", "noSizeLimit")}
     (out_dir / "scan.json").write_text(json.dumps(report, indent=1))
     page = (out_dir / "index.html").read_text()
     blob = json.dumps(report).replace("</", "<\\/")

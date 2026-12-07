@@ -10,6 +10,9 @@ provider = "etrade"
 [account]
 # Used only if the scan can't read your account value from E*TRADE (for example before today's approval).
 portfolio_value = 100000
+# No account-size limit: setups are judged on the strategy rules only (no 11% position cap, no 1% max loss).
+# Set to true to apply those two limits to your account value.
+size_rules = false
 
 [rules]
 min_dte = 45                    # enter 45 to 53 days out
