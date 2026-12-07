@@ -284,7 +284,9 @@ const store={get(k){try{return JSON.parse(localStorage.getItem(KEY+'.'+k))}catch
 const SCAN=(()=>{try{const d=JSON.parse(document.getElementById('scan').textContent);return d&&Array.isArray(d.trades)?d:null}catch(e){return null}})();
 store.set('trades',null); // the old paste-your-own-scan box is gone: drop anything it saved
 let mode=SCAN?'live':'sample';
-let trades=SCAN?SCAN.trades:SAMPLE, usingSample=mode==='sample', filter=store.get('filter')||'all', kindF=store.get('kindF')||'any', scanMsg='';
+const SIZES=DEMO?(()=>{try{const d=JSON.parse(document.getElementById('sizes')?.textContent||'null');return d&&Object.keys(d).length?d:null}catch(e){return null}})():null;
+let dSize=SIZES?(SIZES[store.get('demoSize')]?store.get('demoSize'):Object.keys(SIZES).pop()):null;
+let trades=SIZES?SIZES[dSize].trades:SCAN?SCAN.trades:SAMPLE, usingSample=mode==='sample', filter=store.get('filter')||'all', kindF=store.get('kindF')||'any', scanMsg='';
 const CAP=SCAN?.rules?.harvest_max_position_pct??11;
 const app=document.getElementById('app');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1124,6 +1126,7 @@ function macClick(e){
 }
 function macChange(e){const k=e.target.dataset?.mac;if(!k||e.target.type!=='checkbox')return false;MAC[k]=e.target.checked;if(k!=='onlyTodo')store.set(k,e.target.checked);render();return true}
 
+document.addEventListener('click',e=>{const b=e.target.closest('[data-dsize]');if(!b||!SIZES||!SIZES[b.dataset.dsize])return;dSize=b.dataset.dsize;store.set('demoSize',dSize);trades=SIZES[dSize].trades;render()});
 function render(){
   if(DEMO){for(const id of ['nToday','nBot','nPositions','scanBtn','appBtn']){const el=document.getElementById(id);if(el){el.hidden=true;el.style.display='none'}}if(/^(today|bot|positions)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
   if(ETR){for(const id of ['nToday','nBot']){const el=document.getElementById(id);if(el)el.hidden=true}if(/^(today|bot)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
@@ -1133,7 +1136,7 @@ function render(){
   [['nToday','today'],['nFinder','finder'],['nBot','bot'],['nZones','zones'],['nPositions','positions'],['nOhw','ohwatch'],['nAlert','alert']].forEach(([id,p])=>document.getElementById(id)[page===p?'setAttribute':'removeAttribute']('aria-current','page'));
   document.getElementById('scanTxt').textContent=(macView(h)&&MAC.bot&&MAC.bot.when?'WITI bot scan '+whenTxt(MAC.bot.when):mode==='live'?'Cloud scan '+SCAN.scannedLabel:'Sample data · Fri Dec 4');;document.getElementById('scanTxt').title=document.getElementById('scanTxt').textContent
   zObs.forEach(o=>o.disconnect());zObs=[];
-  app.innerHTML=(DEMO?`<div class="scanmsg" role="note">View-only demo of ${esc(DESK.owner||'a member')}’s Harvest Desk: the real morning scan of the Option Harvest watchlist, updated each weekday. Not advice; nothing here can trade.</div>`:'')+(scanMsg?`<div class="scanmsg" role="status">${esc(scanMsg)}</div>`:'')+(r?detail(r):zr?zoneDetail(zr):h==='zones'?zonesView():h==='today'?todayView():h==='bot'?botView():h==='positions'?positionsView():h==='ohwatch'?ohwView():h==='alert'?alertView():finder());tsortInit();
+  app.innerHTML=(DEMO?`<div class="scanmsg" role="note">View-only demo of ${esc(DESK.owner||'a member')}’s Harvest Desk: the real morning scan of the Option Harvest watchlist, updated each weekday. Not advice; nothing here can trade.${SIZES?`<span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px">Position cap and max-loss rules for a ${Object.keys(SIZES).map(k=>`<button class="b${k===dSize?' blue':''}" type="button" data-dsize="${esc(k)}" aria-pressed="${k===dSize}"${k===dSize?'':' style="background:transparent;color:var(--ink);border:1px solid var(--line)"'}>${esc(k)}</button>`).join(' or ')} account</span>`:''}</div>`:'')+(scanMsg?`<div class="scanmsg" role="status">${esc(scanMsg)}</div>`:'')+(r?detail(r):zr?zoneDetail(zr):h==='zones'?zonesView():h==='today'?todayView():h==='bot'?botView():h==='positions'?positionsView():h==='ohwatch'?ohwView():h==='alert'?alertView():finder());tsortInit();
   document.title=macView(h)?{today:'Today',bot:'WITI Bot',positions:'My positions',ohwatch:'OH Watchlist'}[h]+' · Harvest Desk':r?r.t+' · Harvest Desk':zr?zr.t+' WITI · Harvest Desk':h==='zones'?'WITI zones · Harvest Desk':h==='alert'?'Discord alert · Harvest Desk':DESK.name;
   if(page==='zones'){if(!ZD&&!zdErr&&mode==='live')zLoad().then(()=>{if(location.hash.slice(1)===h)render()});if(zr)drawCharts(zr)}
 }

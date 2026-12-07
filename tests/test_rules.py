@@ -330,3 +330,12 @@ def test_oh_watchlist_file(tmp_path):
     f.write_text("ko\nPLTR\n\nBRK.B\nKO\nnot a ticker\nTOOLONGX\n")
     assert read_oh_watchlist(f) == ["KO", "PLTR", "BRK.B"]
     assert read_oh_watchlist(tmp_path / "missing.txt") == []
+
+
+def test_any_size_grading_skips_the_account_rules():
+    small = evaluate(sofi_input(), 1_000, R)  # $1,000 account: SOFI is far over the position cap
+    assert small["status"] == "Over size cap"
+    free = evaluate(sofi_input(), None, R)
+    assert free["tone"] == "ready"
+    assert not any("% of portfolio" in str(c) for c in free["checks"])
+    assert any("not checked" in label for _, label, _ in free["checks"])

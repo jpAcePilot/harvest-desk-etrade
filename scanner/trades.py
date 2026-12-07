@@ -137,7 +137,9 @@ def _next_below(rows: list[StrikeRow], k: float) -> StrikeRow | None:
     return next((r for r in reversed(rows) if r.strike < k and r.put_mid is not None), None)
 
 
-def _size_check(cb: float, portfolio: float, rules: Rules) -> tuple[str, str, str]:
+def _size_check(cb: float, portfolio: float | None, rules: Rules) -> tuple[str, str, str]:
+    if portfolio is None:  # graded without an account (the demo): size is up to the trader
+        return (OK, "Position cap not checked (depends on account size)", f"about ${cb * 100:,.0f} if assigned")
     pct = cb * 100 / portfolio * 100
     state = OK if pct <= rules.harvest_max_position_pct else FAIL
     return (state, f"Fits your {rules.harvest_max_position_pct:g}% position cap",
@@ -237,7 +239,7 @@ def structured_note(rows, price, zone: Zone, dte, portfolio, rules: Rules) -> Se
     ann = credit / max_loss * 100 * 365 / dte
     floor = rules.note_min_annualized_short if dte <= rules.note_short_term_max_dte else rules.note_min_annualized_long
     prot = (price - short.strike) / price * 100
-    loss_pct = max_loss * 100 / portfolio * 100
+    loss_pct = None if portfolio is None else max_loss * 100 / portfolio * 100
     s = Setup("note", "Structured Note", put=short.strike, lp=long_.strike, credit=credit,
               ret=round(ann, 1), max_loss=max_loss)
     of_width = credit / width * 100
@@ -251,6 +253,8 @@ def structured_note(rows, price, zone: Zone, dte, portfolio, rules: Rules) -> Se
         (OK if prot >= rules.note_min_protection else FAIL,
          f"{rules.note_min_protection:g}% protection or better", f"{prot:.1f}%"),
         (OK if ann >= floor else FAIL, f"{floor:g}% a year or better (yield on risk)", f"{ann:.0f}%"),
+        (OK, "Max loss not checked (depends on account size)", f"${max_loss * 100:,.0f}")
+        if loss_pct is None else
         (OK if loss_pct <= rules.note_max_loss_pct else FAIL,
          f"Max loss within {rules.note_max_loss_pct:g}% of portfolio",
          f"${max_loss * 100:,.0f}, {loss_pct:.2f}%"),
@@ -288,7 +292,8 @@ def _note_row(n: Setup, rules: Rules) -> dict:
             "fails": fails}
 
 
-def evaluate(t: TickerInput, portfolio: float, rules: Rules) -> dict | None:
+def evaluate(t: TickerInput, portfolio: float | None, rules: Rules) -> dict | None:
+    """Grade one ticker. portfolio=None skips the account-size rules (position cap, max loss)."""
     """One card for the morning report, or None when there's no valid zone."""
     z = t.zone
     if z is None:

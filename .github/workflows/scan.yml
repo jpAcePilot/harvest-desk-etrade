@@ -82,6 +82,6 @@ jobs:
         run: |
           git config user.name "harvest-desk-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/scan.json docs/zones.json docs/index.html
+          git add docs/scan.json docs/scan_sizes.json docs/zones.json docs/index.html
           git diff --cached --quiet || git commit -m "Morning scan $(TZ=America/Los_Angeles date +%F)"
           git pull --rebase origin main && git push
