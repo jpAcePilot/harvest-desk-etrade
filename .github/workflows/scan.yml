@@ -26,9 +26,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - name: Only at 6:45 AM Pacific time
+      - name: Only at 6:45 AM Pacific time, and only once E*TRADE is set up
         id: when
+        env:
+          HAS_KEY: ${{ secrets.ETRADE_KEY != '' }}
         run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::Not set up yet: add the ETRADE_KEY secret (SETUP.md part 4). Skipping."
+            echo "run=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           # minutes past 6:00 AM in California; GitHub can start a scheduled run late
           m=$(( 10#$(TZ=America/Los_Angeles date +%H) * 60 + 10#$(TZ=America/Los_Angeles date +%M) - 360 ))
           if [ "${{ github.event_name }}" = "schedule" ] && { [ $m -lt 0 ] || [ $m -ge 100 ]; }; then
