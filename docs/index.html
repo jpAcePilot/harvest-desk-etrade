@@ -263,7 +263,7 @@ th.oh{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:upperca
 <script id="desk" type="application/json">{"edition": "etrade", "name": "Harvest Desk", "alerts": "Harvest Alerts", "scanTrigger": "", "cloudTrigger": "", "ohwTrigger": ""}</script>
 <script id="scan" type="application/json">null</script>
 <script>
-const DESK=JSON.parse(document.getElementById('desk').textContent),ETR=DESK.edition==='etrade';
+const DESK=JSON.parse(document.getElementById('desk').textContent),ETR=DESK.edition==='etrade',DEMO=DESK.edition==='demo';
 document.getElementById('brandName').textContent=DESK.name;
 
 {
@@ -364,7 +364,7 @@ function finder(){
     <div class="st"><small>Watching</small><b>${mode==='live'?SCAN.watched:usingSample?28:trades.length}</b></div>
     <div class="st"><small>In or near a WITI</small><b style="color:var(--blue)">${near}</b></div>
     <div class="st"><small>Ready</small><b style="color:var(--green)">${trades.filter(r=>tone(r)==='ready').length}</b></div>
-    <div class="st"><small>Buying power free</small><b>${SCAN&&mode==='live'&&SCAN.buyingPower!=null?k$(SCAN.buyingPower):'—'}</b></div>
+    ${DEMO&&!DESK.showAccount?'':`<div class="st"><small>Buying power free</small><b>${SCAN&&mode==='live'&&SCAN.buyingPower!=null?k$(SCAN.buyingPower):'—'}</b></div>`}
   </div></div>
   <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}</div>
   <div class="bar" role="group" aria-label="Filter trades">${defs.map(([id,l])=>`<button type="button" class="f" data-f="${id}" aria-pressed="${filter===id}">${l} · ${id==='all'?pool.length:pool.filter(r=>tone(r)===id).length}</button>`).join('')}
@@ -608,6 +608,7 @@ const P={jarvis:()=>MAC.home+'/jarvis',witi:()=>MAC.home+'/witi-bot',bridge:()=>
 const HINTS={etrade:'To fix: click Approve E*TRADE for today (top right), finish the approval, then Run briefing again.',oh:'If it says you’re signed out: click Sign in to Option Harvest (top right).'};
 const macView=h=>h==='today'||h==='bot'||h==='positions'||h==='ohwatch';
 async function macInit(){
+  if(DEMO){MAC.state='demo';return}
   MAC.desk=await window.claude?.use?.('desktop');
   if(!MAC.desk?.permissions){MAC.state=MAC.desk?.install?'install':'none';return}
   for(let i=0;i<5;i++){try{MAC.state=await MAC.desk.permissions.state('full-access')}catch(e){MAC.state='unavailable'}if(MAC.state!=='unavailable')break;await new Promise(r=>setTimeout(r,2000))}
@@ -639,7 +640,7 @@ async function macReady(){
   if(!MAC.dayTimer){MAC.dayTimer=setInterval(()=>{ohwAuto();if(!MAC.busy.scan)botLoad().then(()=>{if(location.hash==='#bot')render()})},15*60e3);addEventListener('focus',ohwAuto)}
 }
 // Runs a briefing or positions refresh asked for from the phone (read-only; never trades, never posts)
-async function reqListen(){if(MAC.reqSub)return;let db=null;try{db=await window.claude?.use?.('db')}catch(e){}if(!db)return;
+async function reqListen(){if(MAC.reqSub||DEMO)return;let db=null;try{db=await window.claude?.use?.('db')}catch(e){}if(!db)return;
   MAC.reqSub=db.doc('brief/request').onSnapshot(g=>{const q=snapData(g);if(q&&q.status==='asked')reqRun(db,q)},()=>{MAC.reqSub=null;setTimeout(reqListen,60e3)})}
 async function reqRun(db,q){
   if(!q.id||store.get('reqDone')===q.id||MAC.reqBusy)return;if(Date.now()-Date.parse(q.askedAt)>15*60e3)return;
@@ -680,7 +681,7 @@ function macRun(prog,args,{cwd,input,onLine}={}){
   })}
 const lastErr=r=>(r.err||'').trim().split('\n').filter(l=>/[A-Za-z0-9]/.test(l)).slice(-1)[0]||('exit code '+r.code);
 function macGate(){
-  if(MAC.state==='granted')return '';
+  if(MAC.state==='granted'||DEMO)return '';
   const box=(t,b='')=>`<section class="sec mac"><h2>${t}</h2>${b}</section>`;
   if(MAC.state==='install'||MAC.state==='none')return box('Open this in the Harvest Desk app on your iMac','<p class="note">Briefing, the WITI Bot and Positions run Jarvis and your WITI bot on your iMac, the way the Harvest app did. Install Harvest Desk from the Claude desktop app on your iMac (the <b>Install as app</b> button at the top), then open it there.</p><p class="fine">Trade Finder and WITI Zones work everywhere, from the morning cloud scan.</p>');
   if(MAC.state==='checking')return box('Checking your Mac tools…');
@@ -819,7 +820,7 @@ async function briefSave(){try{const db=await window.claude?.use?.('db');if(!db)
   await db.doc('brief/latest').set({header:B.header||'',spoken:String(B.spoken||''),sections:(B.sections||[]).map(x=>({key:x.key||'',title:x.title||'',text:x.text||'',error:x.error||''})),at:B.at.toISOString()})}catch(e){}}
 const snapData=g=>g&&(g.data?(typeof g.data==='function'?g.data():g.data):g);
 function briefTake(d){if(!d||!Array.isArray(d.sections))return false;MAC.brief={header:String(d.header||''),spoken:String(d.spoken||''),sections:d.sections,at:new Date(d.at),remote:true};return true}
-async function briefLoad(){try{const db=await window.claude?.use?.('db');if(!db)return;briefTake(snapData(await db.doc('brief/latest').get()));render();
+async function briefLoad(){if(DEMO)return;try{const db=await window.claude?.use?.('db');if(!db)return;briefTake(snapData(await db.doc('brief/latest').get()));render();
   // live: a new briefing from the iMac, and the status of a run asked from here
   try{botTake(snapData(await db.doc('brief/bot').get()))}catch(e){}
   if(!MAC.phoneSubs){MAC.phoneSubs=true;
@@ -948,11 +949,11 @@ async function ohwRead(){
   }catch(e){MAC.msg.ohw='Didn’t work: '+e.message}
   render()}
 function ohwView(){
-  const head=`<div class="top"><div><h1>OH Watchlist</h1><p class="sub">${ETR?'Your Option Harvest Alpha Report watchlist, pasted from optionharvest.io, next to the morning cloud scan. The scan adds these tickers.':`Your Option Harvest Alpha Report watchlist, read with Jarvis’s signed-in browser on ${phoneMode()?'your':'this'} iMac (read-only), next to the morning cloud scan.`}</p></div></div>`;
+  const head=`<div class="top"><div><h1>OH Watchlist</h1><p class="sub">${DEMO?'The Option Harvest Alpha Report watchlist next to the morning scan, which checks every ticker on it for a WITI zone and a setup.':ETR?'Your Option Harvest Alpha Report watchlist, pasted from optionharvest.io, next to the morning cloud scan. The scan adds these tickers.':`Your Option Harvest Alpha Report watchlist, read with Jarvis’s signed-in browser on ${phoneMode()?'your':'this'} iMac (read-only), next to the morning cloud scan.`}</p></div></div>`;
   const gate=macGate(),ph=phoneMode();if(gate&&!ph)return head+gate;
   const saved0=(SCAN&&SCAN.ohWatch)||[];
-  const w=ph?(MAC.ohwRemote||(saved0.length?{tickers:saved0,when:0}:null)):(MAC.ohw||store.get('ohw'));
-  const bar=ETR?`<details class="sec" ${w?'':'open'}><summary><b>${w?'Update':'Add'} your OH watchlist</b></summary><p class="note">On optionharvest.io open Alpha Report → Watchlist, select the table and copy it, then paste it here. Only the tickers are kept.</p>
+  const w=DEMO?(saved0.length?{tickers:saved0,when:0,info:(DESK.ohwInfo||{})}:null):ph?(MAC.ohwRemote||(saved0.length?{tickers:saved0,when:0}:null)):(MAC.ohw||store.get('ohw'));
+  const bar=DEMO?'':ETR?`<details class="sec" ${w?'':'open'}><summary><b>${w?'Update':'Add'} your OH watchlist</b></summary><p class="note">On optionharvest.io open Alpha Report → Watchlist, select the table and copy it, then paste it here. Only the tickers are kept.</p>
       <textarea id="ohpaste" rows="5" style="width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px Inter,sans-serif" placeholder="Paste here…"></textarea>
       <p><button class="b" type="button" data-ohpaste="1" ${MAC.busy.ohws?'disabled':''}>Save for the morning scan</button> <span class="fine" role="status">${esc(MAC.msg.ohw||'')}</span></p></details>
       ${w&&w.when?`<p class="fine">Saved ${new Date(w.when).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}.</p>`:''}`
@@ -1124,6 +1125,7 @@ function macClick(e){
 function macChange(e){const k=e.target.dataset?.mac;if(!k||e.target.type!=='checkbox')return false;MAC[k]=e.target.checked;if(k!=='onlyTodo')store.set(k,e.target.checked);render();return true}
 
 function render(){
+  if(DEMO){for(const id of ['nToday','nBot','nPositions','scanBtn','appBtn']){const el=document.getElementById(id);if(el){el.hidden=true;el.style.display='none'}}if(/^(today|bot|positions)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
   if(ETR){for(const id of ['nToday','nBot']){const el=document.getElementById(id);if(el)el.hidden=true}if(/^(today|bot)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
   const h=location.hash.slice(1)||'finder';
   const r=trades.find(x=>anchor(x)===h), zr=h.startsWith('zone-')?trades.find(x=>zKey(x.t)===h):null;
@@ -1131,8 +1133,8 @@ function render(){
   [['nToday','today'],['nFinder','finder'],['nBot','bot'],['nZones','zones'],['nPositions','positions'],['nOhw','ohwatch'],['nAlert','alert']].forEach(([id,p])=>document.getElementById(id)[page===p?'setAttribute':'removeAttribute']('aria-current','page'));
   document.getElementById('scanTxt').textContent=(macView(h)&&MAC.bot&&MAC.bot.when?'WITI bot scan '+whenTxt(MAC.bot.when):mode==='live'?'Cloud scan '+SCAN.scannedLabel:'Sample data · Fri Dec 4');;document.getElementById('scanTxt').title=document.getElementById('scanTxt').textContent
   zObs.forEach(o=>o.disconnect());zObs=[];
-  app.innerHTML=(scanMsg?`<div class="scanmsg" role="status">${esc(scanMsg)}</div>`:'')+(r?detail(r):zr?zoneDetail(zr):h==='zones'?zonesView():h==='today'?todayView():h==='bot'?botView():h==='positions'?positionsView():h==='ohwatch'?ohwView():h==='alert'?alertView():finder());tsortInit();
-  document.title=macView(h)?{today:'Today',bot:'WITI Bot',positions:'My positions'}[h]+' · Harvest Desk':r?r.t+' · Harvest Desk':zr?zr.t+' WITI · Harvest Desk':h==='zones'?'WITI zones · Harvest Desk':h==='alert'?'Discord alert · Harvest Desk':DESK.name;
+  app.innerHTML=(DEMO?`<div class="scanmsg" role="note">View-only demo of ${esc(DESK.owner||'a member')}’s Harvest Desk: the real morning scan of the Option Harvest watchlist, updated each weekday. Not advice; nothing here can trade.</div>`:'')+(scanMsg?`<div class="scanmsg" role="status">${esc(scanMsg)}</div>`:'')+(r?detail(r):zr?zoneDetail(zr):h==='zones'?zonesView():h==='today'?todayView():h==='bot'?botView():h==='positions'?positionsView():h==='ohwatch'?ohwView():h==='alert'?alertView():finder());tsortInit();
+  document.title=macView(h)?{today:'Today',bot:'WITI Bot',positions:'My positions',ohwatch:'OH Watchlist'}[h]+' · Harvest Desk':r?r.t+' · Harvest Desk':zr?zr.t+' WITI · Harvest Desk':h==='zones'?'WITI zones · Harvest Desk':h==='alert'?'Discord alert · Harvest Desk':DESK.name;
   if(page==='zones'){if(!ZD&&!zdErr&&mode==='live')zLoad().then(()=>{if(location.hash.slice(1)===h)render()});if(zr)drawCharts(zr)}
 }
 app.addEventListener('toggle',e=>{if(e.target.classList&&e.target.classList.contains('how'))store.set('howOpen',e.target.open)},true);

@@ -57,7 +57,7 @@ Open the app link on your phone → iPhone Safari: Share → **Add to Home Scree
 ## Every weekday
 - After 9 PM Pacific and before 6:45 AM: **My Positions** → **Approve E*TRADE** → link → code → **Send code**.
 - 6:45 AM: scan runs and posts to Discord. Forgot to approve? Discord tells you: approve, then **Scan now**.
-- About 7:25 AM: the app shows the new results.
+- About 6:55 AM: the app shows the new results.
 
 ## If something goes wrong
 - **"E*TRADE isn't set up in the cloud yet"**: a secret name in step 4 is misspelled or missing.

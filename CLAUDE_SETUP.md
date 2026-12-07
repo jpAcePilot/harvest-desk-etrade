@@ -41,10 +41,10 @@ Ground rules for everything here and for every scheduled task you create:
 Create each with the scheduled-task tool, firing into **this** session (not a new session each time).
 Replace `{REPO}`, `{DIR}` and `{SLUG}` in the prompts. Use the names given.
 
-**a. "Harvest Desk: copy morning scan"**, recurring, weekdays at 7:25 AM Pacific
-(`CRON_TZ=America/Los_Angeles 25 7 * * 1-5`):
+**a. "Harvest Desk: copy morning scan"**, recurring, weekdays at 6:55 AM Pacific
+(`CRON_TZ=America/Los_Angeles 55 6 * * 1-5`):
 
-> Morning copy of the Harvest Desk scan. In {DIR} (clone https://github.com/{REPO} there if missing), git pull main. Check docs/scan.json: if scannedAt is not today's date in Pacific time, check the latest "Morning scan" run with gh api (repos/{REPO}/actions/runs?per_page=3); if it is still running, wait for it (up to 30 minutes) and pull again; if it failed or was skipped for E*TRADE approval, don't publish, and say so in one line. Then call list_files on artifact {SLUG} and publish_files with two files, docs/index.html as index.html and docs/zones.json as zones.json, base_version from list_files, label "Scan <date>". Change nothing else, place no trades. Report one line: the scan time, how many Ready and Verify cards, and the page link.
+> Morning copy of the Harvest Desk scan. In {DIR} (clone https://github.com/{REPO} there if missing), git pull main. Check docs/scan.json: if scannedAt is not today's date in Pacific time, check the latest "Morning scan" run with gh api (repos/{REPO}/actions/runs?per_page=3); if it is still running or not started yet, wait for it (up to 45 minutes) and pull again; if it failed or was skipped for E*TRADE approval, don't publish, and say so in one line. Then call list_files on artifact {SLUG} and publish_files with two files, docs/index.html as index.html and docs/zones.json as zones.json, base_version from list_files, label "Scan <date>". Change nothing else, place no trades. Report one line: the scan time, how many Ready and Verify cards, and the page link.
 
 **b. "Harvest Desk: Scan now"**, no schedule (started by the page):
 

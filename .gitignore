@@ -6,3 +6,5 @@ venv/
 positions_out.json
 etrade_out.json
 etrade_state.bin
+demo/
+demo-ohw.json
