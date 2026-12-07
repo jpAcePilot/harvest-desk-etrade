@@ -23,8 +23,8 @@ Right-click your server → **Server Settings** → **Integrations** → **Webho
 **Angel Harvest Alerts**, pick the channel → **Copy Webhook URL** → **Save Changes**.
 
 ## 4. GitHub
-1. Create a free account at github.com; accept JP's invitation email.
-2. On the Harvest Desk page: **Use this template** → **Create a new repository** → name **harvest-desk**,
+1. Create a free account at github.com.
+2. Open the Harvest Desk link JP sent you → **Use this template** → **Create a new repository** → name **harvest-desk**,
    **Private** → **Create repository**.
 3. **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, five times:
 
