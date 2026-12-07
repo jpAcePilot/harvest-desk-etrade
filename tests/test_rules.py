@@ -339,3 +339,11 @@ def test_any_size_grading_skips_the_account_rules():
     assert free["tone"] == "ready"
     assert not any("% of portfolio" in str(c) for c in free["checks"])
     assert any("not checked" in label for _, label, _ in free["checks"])
+
+
+def test_size_is_your_call_when_limits_are_off():
+    from dataclasses import replace
+    c = evaluate(sofi_input(), 1_000, replace(R, size_limit=False))  # $1,000 account, far over the 11% cap
+    assert c["tone"] == "ready" and c["size"] == "warn"
+    cap = next(x for x in c["checks"] if "cap" in x[1])
+    assert cap[0] == "warn" and "your call" in cap[1] and "% of portfolio" in cap[2]

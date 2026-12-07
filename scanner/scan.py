@@ -99,7 +99,7 @@ async def run(cfg: dict) -> dict:
         portfolio = acct.net_liq or cfg["account"]["portfolio_value"]
         # size_rules = false: no position-cap or max-loss limit; setups are judged on the strategy rules only
         size_rules = cfg["account"].get("size_rules", True)
-        graded = portfolio if size_rules else None
+        rules.size_limit = size_rules  # off: over-size setups are flagged (your call), not held back
         cards, free_cards, problems = [], [], ([tt.watchlist_note] if getattr(tt, "watchlist_note", "") else [])
         zone_charts: dict[str, dict] = {}
         stack = AsyncExitStack()
@@ -145,7 +145,7 @@ async def run(cfg: dict) -> dict:
             except Exception as e:
                 problems.append(f"{sym}: option chain failed ({short_error(e)})")
                 log.exception("%s chain", sym)
-            card = evaluate(t, graded, rules)
+            card = evaluate(t, portfolio, rules)
             if card:
                 free = evaluate(t, None, rules) if size_rules else card  # no size limit, for the demo
                 if free:

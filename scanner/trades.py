@@ -56,6 +56,7 @@ class Rules:
     earnings_block_days: int = 7
     price_wait_pct: float = 10.0
     verify_recent_test_weeks: int = 4
+    size_limit: bool = True  # False: the position cap and max loss are a warning (your call), not a block
 
 
 @dataclass
@@ -141,9 +142,12 @@ def _size_check(cb: float, portfolio: float | None, rules: Rules) -> tuple[str, 
     if portfolio is None:  # graded without an account (the demo): size is up to the trader
         return (OK, "Position cap not checked (depends on account size)", f"about ${cb * 100:,.0f} if assigned")
     pct = cb * 100 / portfolio * 100
-    state = OK if pct <= rules.harvest_max_position_pct else FAIL
-    return (state, f"Fits your {rules.harvest_max_position_pct:g}% position cap",
-            f"about ${cb * 100:,.0f} if assigned, {pct:.1f}% of portfolio")
+    detail = f"about ${cb * 100:,.0f} if assigned, {pct:.1f}% of portfolio"
+    if pct <= rules.harvest_max_position_pct:
+        return (OK, f"Fits your {rules.harvest_max_position_pct:g}% position cap", detail)
+    if rules.size_limit:
+        return (FAIL, f"Fits your {rules.harvest_max_position_pct:g}% position cap", detail)
+    return (WARN, f"Over your {rules.harvest_max_position_pct:g}% position cap: your call", detail)
 
 
 def great_harvest(rows, price, zone: Zone, dte, portfolio, rules: Rules) -> Setup | None:
@@ -255,8 +259,11 @@ def structured_note(rows, price, zone: Zone, dte, portfolio, rules: Rules) -> Se
         (OK if ann >= floor else FAIL, f"{floor:g}% a year or better (yield on risk)", f"{ann:.0f}%"),
         (OK, "Max loss not checked (depends on account size)", f"${max_loss * 100:,.0f}")
         if loss_pct is None else
-        (OK if loss_pct <= rules.note_max_loss_pct else FAIL,
-         f"Max loss within {rules.note_max_loss_pct:g}% of portfolio",
+        (OK, f"Max loss within {rules.note_max_loss_pct:g}% of portfolio", f"${max_loss * 100:,.0f}, {loss_pct:.2f}%")
+        if loss_pct <= rules.note_max_loss_pct else
+        (FAIL if rules.size_limit else WARN,
+         f"Max loss within {rules.note_max_loss_pct:g}% of portfolio" if rules.size_limit
+         else f"Max loss over {rules.note_max_loss_pct:g}% of portfolio: your call",
          f"${max_loss * 100:,.0f}, {loss_pct:.2f}%"),
     ]
     return s

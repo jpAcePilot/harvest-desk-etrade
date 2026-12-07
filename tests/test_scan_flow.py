@@ -120,7 +120,8 @@ def test_oh_watchlist_is_added(monkeypatch, tmp_path):
 
 
 def test_no_size_limit(monkeypatch, tmp_path):
-    """size_rules = false (Angel's copy): no position-cap or max-loss limit. The demo file always has none."""
+    """size_rules = false (Angel's copy): over-size setups are flagged "your call" with the % of the account,
+    not held back. The demo file has no account at all."""
     import json, shutil
     monkeypatch.setattr(scan, "Tasty", FakeTasty)
     monkeypatch.setattr(scan, "open_session", fake_session)
@@ -136,7 +137,9 @@ def test_no_size_limit(monkeypatch, tmp_path):
     assert not free(limited["trades"]) and free(limited["noSizeLimit"])
     cfg["account"]["size_rules"] = False
     report = asyncio.run(scan.run(cfg))
-    assert free(report["trades"]) and report["sizeRules"] is False
+    sizes = [c for t in report["trades"] for c in t["checks"] if "cap" in c[1] or "Max loss" in c[1]]
+    assert report["sizeRules"] is False and sizes and all(c[0] != "fail" for c in sizes)
+    assert all("% of portfolio" in c[2] for c in sizes)  # the share of the account is always shown
     shutil.copy(scan.ROOT / "docs" / "index.html", tmp_path / "index.html")
     scan.write_report(report, tmp_path)
     assert json.loads((tmp_path / "scan_free.json").read_text())[0]["t"] == "SOFI"

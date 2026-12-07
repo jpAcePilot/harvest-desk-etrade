@@ -313,6 +313,12 @@ function notesTable(r){
   ${N.map(n=>`<tr><td>${esc(n.exp)} · ${n.days}d</td>${n.ret==null?'<td>—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td>':`<td>${strike(n.put)} / ${strike(n.lp)}</td><td class="n">${k$(n.credit*100)}</td><td class="n" style="color:${n.ret>=n.floor?'#3FB950':'#FF7B72'};font-weight:700">${n.ret}%</td><td class="n">${n.per45}%</td>`}<td class="n">${n.floor}%/yr</td><td>${n.fails.length?`<span style="color:#FF7B72">✕ ${esc(n.fails.join(' · '))}</span>`:'<span style="color:#3FB950">✓ Passes</span>'}</td></tr>`).join('')}
   </tbody></table></div>
   <p class="fine">Per 45 days = what the note earns on what you risk, scaled to 45 days, to compare with a 45-day Harvest. Notes up to 90 days need ${'80'}%/yr; 180+ days need 25%/yr.</p></section>`}
+// One plain line per card: what the trade ties up (or can lose), its share of the account, and whether it's over the size rule.
+const sizeLine=r=>{const c=(Array.isArray(r.checks)?r.checks:[]).find(x=>/cap|Max loss/.test(x[1]||''));if(!c)return '';
+  const loss=/Max loss/.test(c[1]),[m,p]=String(c[2]||'').replace(/^about /,'').replace(' if assigned','').split(', ');
+  const pct=p?(/portfolio/.test(p)?p.replace('portfolio','the account'):p+' of the account'):'';
+  const over=c[0]==='ok'?'':loss?` · over the ${SCAN?.rules?.note_max_loss_pct??1}% max loss${c[0]==='warn'?', your call':''}`:` · over the ${CAP}% position cap${c[0]==='warn'?', your call':''}`;
+  return `<p class="fine" style="margin:8px 0 0;color:${c[0]==='ok'?'var(--mute)':c[0]==='warn'?'#E3A13B':'#FF7B72'}">${loss?'Max loss ':'Ties up about '}${esc(m)}${loss?'':' if assigned'}${pct?' · '+esc(pct):''}${over}</p>`};
 function card(r,i){
   const [c,t]=C[tone(r)],pct=span(r,[cb(r)]),b=cb(r);
   const dist=r.p>r.zh?((r.p-r.zh)/r.zh*100).toFixed(1)+'% above zone':r.p<r.zl?((r.zl-r.p)/r.zl*100).toFixed(1)+'% below zone':'In the zone';
@@ -336,6 +342,7 @@ function card(r,i){
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--mute)"><span><span style="color:#3FB950">■</span> WITI zone</span><span><span style="color:#E3A13B">|</span> cost basis</span><span>● price now</span></div>
   </div>
+  ${sizeLine(r)}
   <div class="four">
     <div><span class="lab">Credit</span><b>${priced(r)?k$(r.credit*100):'—'}</b></div>
     <div><span class="lab">Win chance</span><b>${esc(r.win||'—')}</b></div>
