@@ -1,4 +1,4 @@
-# Angel Harvest Desk: setup
+# Harvest Desk: setup
 
 Every weekday at 6:45 AM Pacific this scans your Option Harvest watchlist, posts the best setups to Discord,
 and shows everything, plus your E*TRADE positions, in a private app on your phone and computer.
@@ -6,8 +6,8 @@ and shows everything, plus your E*TRADE positions, in a private app on your phon
 - It only **reads**. It can never place, change or cancel a trade.
 - Never paste a key, secret or code into a chat, not even with Claude. Keys go only into GitHub's Secrets page.
 
-The easiest way to follow along is the step-by-step guide page JP sent you (it has checkboxes and Copy
-buttons). This is the same thing in short. Use a computer for steps 1 to 5.
+The easiest way to follow along is the step-by-step guide page, with checkboxes and Copy buttons:
+https://claude.ai/artifact/NMsTDiGpjyrMB9ftFZ6HdS. This is the same thing in short. Use a computer for steps 1 to 5.
 
 ## 1. E*TRADE key (start today: it takes a few days)
 Sign in at us.etrade.com → open https://us.etrade.com/etx/ris/apikey (or developer.etrade.com → Getting
@@ -20,11 +20,11 @@ Keep the **Key** and **Secret** tab open (the secret shows once).
 
 ## 3. Discord
 Right-click your server → **Server Settings** → **Integrations** → **Webhooks** → **New Webhook** → name it
-**Angel Harvest Alerts**, pick the channel → **Copy Webhook URL** → **Save Changes**.
+**Harvest Alerts**, pick the channel → **Copy Webhook URL** → **Save Changes**.
 
 ## 4. GitHub
 1. Create a free account at github.com.
-2. Open the Harvest Desk link JP sent you → **Use this template** → **Create a new repository** → name **harvest-desk**,
+2. At the top of this repository's page on GitHub → **Use this template** → **Create a new repository** → name **harvest-desk**,
    **Private** → **Create repository**.
 3. **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, five times:
 
