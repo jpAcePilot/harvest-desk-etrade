@@ -1,0 +1,72 @@
+name: Positions
+
+# Read-only: reads your E*TRADE positions for the Harvest Desk phone app.
+# Started by Claude when you tap Refresh positions or Approve E*TRADE on your phone.
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: refresh | etrade_start | etrade_finish
+        default: refresh
+      code:
+        description: E*TRADE approval code (etrade_finish only)
+        default: ""
+      reply_key:
+        description: one-time public key; the results are locked with it so only Claude can read them
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: positions
+  cancel-in-progress: false
+
+jobs:
+  positions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Hide the approval code in the log
+        if: inputs.code != ''
+        env:
+          CODE: ${{ inputs.code }}
+        run: echo "::add-mask::$CODE"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Today's E*TRADE access (encrypted) from the last run
+        if: inputs.step != 'etrade_start'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=etrade-state&per_page=1" --jq '.artifacts[0] | select(.expired==false) | .id' || true)
+          if [ -n "$id" ]; then gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > st.zip && unzip -o -q st.zip && rm st.zip; fi
+      - name: E*TRADE
+        env:
+          ETRADE_KEY: ${{ secrets.ETRADE_KEY }}
+          ETRADE_SECRET: ${{ secrets.ETRADE_SECRET }}
+          ETRADE_CODE: ${{ inputs.code }}
+        run: |
+          case "${{ inputs.step }}" in
+            etrade_start) python -m scanner.etrade start ;;
+            etrade_finish) python -m scanner.etrade finish ;;
+            *) python -m scanner.etrade fetch ;;
+          esac
+      - name: Keep today's E*TRADE access (encrypted, 1 day)
+        if: hashFiles('etrade_state.bin') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: etrade-state
+          path: etrade_state.bin
+          retention-days: 1
+          overwrite: true
+      - name: Results for Harvest Desk (locked with the one-time key)
+        if: always()
+        env:
+          REPLY_KEY: ${{ inputs.reply_key }}
+        run: python -m scanner.sealed

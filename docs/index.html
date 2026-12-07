@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harvest Desk</title>
+<script type="text/plain" id="ohw-py">
+# Reads your OH Alpha Report watchlist with Jarvis's signed-in browser. Read-only: it opens one page and reads it.
+import json, sys, time
+sys.path.insert(0, sys.argv[1])
+try:
+    from jarvis import oh
+    from playwright.sync_api import sync_playwright
+except Exception as e:
+    sys.stderr.write("\nOHW_ERROR Couldn't load Jarvis's Option Harvest code (" + type(e).__name__ + ": " + str(e)[:150] + ")\n")
+    sys.exit(2)
+url = oh.BASE + "/members/alpha-report?tab=watchlist"
+out = {"url": url}
+
+
+def run():
+    with sync_playwright() as p:
+        # Chrome only, like Jarvis's sign-in: never fall back to another browser on the same signed-in profile
+        oh.PROFILE.mkdir(parents=True, exist_ok=True)
+        ctx = p.chromium.launch_persistent_context(user_data_dir=str(oh.PROFILE), channel="chrome", headless=True,
+                                                   viewport={"width": 1280, "height": 900})
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded", timeout=40000)
+            last, same, end = "", 0, time.time() + 40
+            while time.time() < end:
+                if oh._signed_out(page):
+                    raise oh.SignedOut("signed out of Option Harvest")
+                try:
+                    txt = page.locator("main").first.inner_text(timeout=2000)
+                except Exception:
+                    txt = ""
+                same = same + 1 if (txt == last and len(txt) > 80) else 0
+                last = txt
+                if same >= 2:
+                    break
+                time.sleep(1.5)
+            out["text"] = last
+            out["links"] = page.eval_on_selector_all("main a[href]", "els => els.map(e => [e.getAttribute('href') || '', (e.innerText || '').trim()])")
+            try:
+                out["rows"] = page.eval_on_selector_all("main tr, main [role=row]", "els => els.map(r => [...r.querySelectorAll('td, th, [role=cell], [role=gridcell], [role=columnheader]')].map(c => (c.innerText || '').trim()))")
+            except Exception:
+                out["rows"] = []
+        finally:
+            ctx.close()
+
+
+try:
+    run()
+except Exception as e:
+    import traceback
+    oh.DUMP.mkdir(exist_ok=True)
+    (oh.DUMP / "oh_watchlist_error.txt").write_text(traceback.format_exc())
+    lines = [l.strip(" \t|║╔╗╚╝═│┌┐└┘─=") for l in str(e).splitlines()]
+    lines = [l for l in lines if any(c.isalnum() for c in l)]
+    low = str(e).lower()
+    if isinstance(e, oh.SignedOut):
+        msg = "SIGNED_OUT"
+    elif "singleton" in low or "already in use" in low or "profile" in low and "lock" in low:
+        msg = "Jarvis's Option Harvest browser is already open (the sign-in window or a Jarvis brief). Close it, then try again."
+    elif "executable doesn't exist" in low or "chrome" in low and ("not found" in low or "install" in low):
+        msg = "Google Chrome wasn't found. Jarvis's Option Harvest sign-in uses Chrome: is it in your Applications folder?"
+    elif "has been closed" in low or "exited" in low:
+        msg = "Chrome closed right after opening. Usually another Chrome is using Jarvis's Option Harvest profile: close the sign-in window or any Jarvis brief, then try again."
+    else:
+        msg = (type(e).__name__ + ": " + (lines[0] if lines else "")).strip()[:220]
+    sys.stderr.write("\nOHW_ERROR " + msg + "\n")
+    sys.exit(2)
+oh.DUMP.mkdir(exist_ok=True)
+(oh.DUMP / "oh_watchlist.txt").write_text(out.get("text", ""))
+print(json.dumps(out))
+</script>
+<script type="text/plain" id="wake-sh">
+# Opens Harvest Desk at 6:45 AM Monday to Friday (this iMac's time) with a macOS launch agent. $1 = on | off
+set -u
+LABEL=com.jpharvestdesk.open
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+if [ "${1:-on}" = off ]; then
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null; rm -f "$PLIST"; echo "OFF"; exit 0
+fi
+APP=$(mdfind 'kMDItemContentType == "com.apple.application-bundle" && kMDItemDisplayName == "*Harvest Desk*"cd' 2>/dev/null | head -1)
+if [ -z "$APP" ]; then
+  APP=$(find "$HOME/Applications" /Applications -maxdepth 3 -name '*Harvest Desk*.app' 2>/dev/null | head -1)
+fi
+if [ -z "$APP" ]; then echo "NOAPP"; exit 3; fi
+mkdir -p "$HOME/Library/LaunchAgents"
+{
+  echo '<?xml version="1.0" encoding="UTF-8"?>'
+  echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+  echo '<plist version="1.0"><dict>'
+  echo "<key>Label</key><string>$LABEL</string>"
+  echo '<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string>'
+  printf '<string>%s</string></array>\n' "$(printf '%s' "$APP" | sed 's/&/\&amp;/g; s/</\&lt;/g')"
+  echo '<key>StartCalendarInterval</key><array>'
+  for d in 1 2 3 4 5; do echo "<dict><key>Weekday</key><integer>$d</integer><key>Hour</key><integer>6</integer><key>Minute</key><integer>45</integer></dict>"; done
+  echo '</array></dict></plist>'
+} > "$PLIST"
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
+launchctl bootstrap "gui/$(id -u)" "$PLIST" || { echo "LOADFAIL"; exit 4; }
+echo "ON $APP"
+</script>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a trader's morning desk, calm and exact, every number earns its place.
+   IDEA: a pre-market scan sheet; each card is a ticket, the WITI bar is a ruler.
+   PICTURE: the zone ruler (zone, cost basis, price) on every card and large on the detail.
+   COLOUR and TYPE: from the design canvas: ink #0D1117, panels #161B22, green ready, blue verify, amber close, coral blocked; Space Grotesk heads, Inter body.
+   LAYOUT: header, title with counts, filter chips, card grid; detail and alert preview as hash views. */
+:root{color-scheme:dark;--bg:#0D1117;--bar:#11161D;--panel:#161B22;--well:#0F141A;--line:#2A323D;--line2:#232B35;--chip:#1F2733;--ink:#E6EDF3;--soft:#C9D1D9;--mute:#9BA7B4;--green:#3FB950;--blue:#6CB6FF;--amber:#E3A13B;--red:#FF7B72;--btn:#1F6FEB;--go:#238636}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+a{color:var(--blue)}a:hover{color:#9CCBFF}
+h1,h2,.gt{font-family:'Space Grotesk',Inter,sans-serif}
+button{font:inherit}[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.wrap{max-width:1360px;margin:0 auto;padding:0 32px}
+header{border-bottom:1px solid var(--line);background:var(--bar);position:sticky;top:0;z-index:5}
+.hd{display:flex;flex-wrap:nowrap;align-items:center;gap:12px 20px;padding-block:10px}.brand{flex:none}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--ink);text-decoration:none}
+nav{display:flex;flex-wrap:nowrap;gap:2px;font-size:14px;min-width:0;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav a,nav span{flex:none;white-space:nowrap;padding:10px 12px;border-radius:8px;color:var(--mute);text-decoration:none}
+nav a[aria-current=page]{color:var(--ink);background:var(--chip);font-weight:600}
+nav span{opacity:.55;cursor:default}
+.scan{margin-left:auto;display:flex;flex-wrap:nowrap;align-items:center;gap:12px;font-size:13px;color:var(--mute);min-width:0;flex:0 1 auto}.scan .b{flex:none}.scanmsg{background:rgba(108,182,255,.10);border:1px solid rgba(108,182,255,.4);color:var(--ink);border-radius:10px;padding:12px 14px;font-size:14px}#scanTxt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}@media(max-width:1150px){#scanTxt{display:none}}
+.b{border:0;border-radius:8px;padding:11px 16px;font-weight:600;font-size:14px;cursor:pointer;color:#fff;background:var(--go);min-height:44px;text-decoration:none;display:inline-flex;align-items:center}
+.b.blue{background:var(--btn)}
+main{padding-block:28px 48px;display:flex;flex-direction:column;gap:22px}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px}
+h1{margin:0;font-size:30px;line-height:1.1;text-wrap:balance}
+.sub{margin:6px 0 0;color:var(--mute)}
+.stats{display:flex;flex-wrap:wrap;gap:10px}
+.st{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.st small,.lab{display:block;font-size:12px;color:var(--mute)}
+.st b{font-size:22px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.f{border-radius:999px;padding:9px 16px;font-weight:600;font-size:13px;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--soft);min-height:44px}
+.f[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.key{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--c);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.tk{font-size:22px;font-weight:700}
+.pill{flex:none;white-space:nowrap;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;color:var(--c);background:var(--t)}
+.well{background:var(--well);border:1px solid var(--line2);border-radius:10px;padding:10px 12px}
+.ruler{position:relative;height:26px;margin-top:8px}
+.ruler i{position:absolute;display:block}
+.four{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 8px}
+.four b{font-size:15px;white-space:nowrap}
+.chk{display:flex;flex-wrap:wrap;gap:6px}
+.chk span{font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px}
+.note{font-size:13px;color:var(--soft);line-height:1.45;flex-grow:1}
+.foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line2);padding-top:12px;font-size:12px;color:var(--mute)}
+.fine{margin:0;font-size:12px;color:var(--mute)}
+.empty{grid-column:1/-1;padding:40px;text-align:center;color:var(--mute);border:1px dashed var(--line);border-radius:12px}
+.sec{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+.sec h2{margin:0 0 12px;font-size:18px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.tiles>div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.tiles b{display:block;font-size:24px}
+.big{position:relative;height:170px;margin-top:18px}
+.big i,.big span{position:absolute;display:block}
+.big span{font-size:12px;text-align:center;transform:translateX(-50%);white-space:nowrap;line-height:1.35}
+.cols{display:flex;flex-wrap:wrap;gap:20px}.cols>.sec{flex:1 1 420px}
+.rules{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.rules li{display:flex;gap:10px}.rules em{font-style:normal;color:var(--mute)}
+.ends{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.ends>div{border-radius:10px;padding:14px;border:1px solid}
+.ends b{display:block;font-size:22px}
+.steps{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;font-size:13px}
+.steps span{padding:8px 12px;border-radius:8px;background:var(--chip)}
+.score{display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 18px}
+.score b{font-size:40px}
+.dc{max-width:640px;background:#313338;color:#DBDEE1;border-radius:12px;padding:20px 16px;display:flex;flex-direction:column;gap:14px;font-size:14px}
+.dc .cut{font-size:12px;color:#B5BAC1;border-top:1px dashed #4E5058;padding-top:6px;margin-top:4px}.dc .band{display:flex;flex-direction:column;gap:6px}.dc .bl{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#B5BAC1}.dc .bg{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:4px 10px;font-size:13px}.dc .bg a{color:#DBDEE1;text-decoration:none;padding:2px 0}.dc .bg a b{color:#00A8FC}.dc .bg a span{color:#B5BAC1}
+.dc .dl{display:flex;flex-direction:column;gap:7px;font-size:14px}.dc .dl span{display:block;font-size:13px;color:#B5BAC1;padding-left:14px}.dc .dl a{color:#00A8FC;text-decoration:none}
+.dc .em{background:#2B2D31;border-radius:4px;border-left:4px solid var(--c);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.dc .em .h{font-size:12px;font-weight:700;color:var(--c);letter-spacing:.04em}
+.dc .tt{font-weight:700;color:#00A8FC}
+.dc .g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 8px}
+.dc .g3 b{display:block;font-size:12px;color:#F2F3F5}
+.dc a{color:#00A8FC}
+details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
+summary{cursor:pointer;font-weight:600;min-height:28px}
+textarea{width:100%;min-height:180px;margin-top:10px;background:var(--well);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.45 ui-monospace,Menlo,monospace}
+.msg{font-size:13px;margin-top:8px;min-height:20px}
+@media(max-width:700px){.hd{flex-wrap:wrap}.hd nav{order:3;flex:1 0 100%}.wrap{padding:0 16px}.scan{margin-left:0}.key{margin-left:0}.four{grid-template-columns:repeat(2,minmax(0,1fr))}header{position:static}.big span{font-size:11px}}
+.zq{margin-left:auto;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:16px Inter,sans-serif;width:200px}
+.zt{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.zt table{width:100%;border-collapse:collapse;font-size:14px}
+.zt th{text-align:left;font-weight:600;font-size:12px;color:var(--mute);padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+.zt td{padding:11px 14px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.zt tr:last-child td{border-bottom:0}.zt .n{text-align:right}
+.zt-t{font-weight:700;font-size:15px;text-decoration:none}
+.how summary{font-size:15px}.howg{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:20px;align-items:center;margin-top:12px}
+.howg svg{width:100%;height:auto}.howg text{font:12px Inter,sans-serif;fill:var(--soft)}
+.howl{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--soft)}.howl b{color:var(--ink)}
+.zh{font-size:14px;margin:16px 0 8px}.zh:first-of-type{margin-top:0}.zh em{font-style:normal;font-weight:400;color:var(--mute)}
+.fig{position:relative}.fig>svg{position:absolute;inset:0;width:100%;height:100%}.zf{min-height:300px;flex:1;margin-top:10px}.zf2{height:380px;margin-top:10px}
+.fig text{font-family:Inter,sans-serif}.cl{font-size:12px;font-weight:700;fill:var(--ink)}.gl{font-size:11px;font-weight:600}.al{font-size:11px;fill:var(--mute)}
+@media(max-width:700px){.howg{grid-template-columns:1fr}.zq{margin-left:0;width:100%}.zt td{white-space:normal}.zt td.n{text-align:start}.zf2{height:300px}}
+
+.msort{display:none}
+@media(max-width:600px){.msort{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 10px}.msort label{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--soft)}.msort select{font:inherit;font-size:16px;color:var(--ink);background:var(--well);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}.msort .f{min-height:44px}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line2)}.stack td{display:flow-root;border:0!important;padding:3px 14px;padding-inline-start:calc(8em + 14px)}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute);font-size:12px}.stack td:empty{display:none}.zt .stack.bt td{padding:5px 14px;padding-inline-start:calc(8em + 14px)}.stack tr.det>td{padding:14px!important}.stack tr.det>td::before{content:none}.stack .kv tr{display:table-row;padding:0}.stack .kv td{display:table-cell;padding:5px 12px 5px 0!important}.stack .kv td::before{content:none}}
+.scroll{overflow-x:auto}.nt td,.nt th{padding:9px 12px;white-space:nowrap;text-align:left;border-bottom:1px solid var(--line)}.nt .n{text-align:right}.nt thead th{font-size:12px;color:var(--mute);font-weight:600}
+.bt tr.det td{background:var(--well);cursor:default;padding:16px 18px 18px;white-space:normal;border-bottom:1px solid var(--line)}
+.bt tr.det .kv td{padding:5px 12px 5px 0;border-bottom:1px solid var(--line);background:none}.bt tr.det .kv tr:last-child td{border-bottom:0}
+.detg{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:24px}.detg p{margin:6px 0}
+.ztiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.ztile{display:flex;flex-direction:column;gap:3px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--well);color:var(--ink);cursor:pointer;font:inherit;min-height:44px}
+.ztile:hover{border-color:var(--mute)}.ztile.on{border-color:var(--blue);background:rgba(108,182,255,.10)}
+.zt1{display:flex;justify-content:space-between;gap:8px;font-size:14px}.zt2{font-size:13px;color:var(--soft)}.zt3{font-size:12px;color:var(--mute)}
+@media(max-width:900px){.detg{grid-template-columns:1fr;gap:8px}}
+
+.ohf{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:4px 0 14px}.ohf input,.ohf select{min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:15px Inter,sans-serif;padding:0 12px}
+.ohf input{width:220px}.ohp{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.ohp i{font-style:normal;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--line2);color:var(--mute)}.ohp[aria-pressed=true]{border-color:#E3A13B;color:#E3B341}.ohp[aria-pressed=true] i{background:rgba(227,161,59,.2);color:#E3B341}
+.ohseg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.ohseg .ohp{border:0;border-radius:0}.ohseg .ohp[aria-pressed=true]{background:rgba(227,161,59,.12)}
+@media(max-width:700px){.ohf input,.ohf select{width:100%}.ohseg{width:100%}.ohseg .ohp{flex:1;justify-content:center;padding:0 6px;font-size:13px}}
+th.oh{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}.sortb{all:unset;cursor:pointer;color:inherit;font:inherit;white-space:nowrap}.sortb:hover{color:var(--ink)}.sortb:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:3px}.sortb span{opacity:.6}th[aria-sort=ascending] .sortb,th[aria-sort=descending] .sortb{color:var(--ink)}
+.b.ghost{background:var(--chip);color:var(--ink)}.b:disabled{opacity:.5;cursor:default}
+.tg{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:13px;color:var(--soft);cursor:pointer}.tg input{width:18px;height:18px;accent-color:var(--green)}
+.botg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:16px;align-items:start}.side{display:flex;flex-direction:column;gap:16px}.side .sec{padding:16px}
+.bt td,.zs td{cursor:pointer}.zt .bt th,.zt .bt td{padding:10px 9px;font-size:13px}.bt tr.s3 td{background:rgba(63,185,80,.08)}.bt tr.dim td{color:var(--mute)}tr.on td{background:rgba(108,182,255,.14)!important}
+.zt tbody tr:hover td{background:rgba(255,255,255,.03)}.py{padding:3px 8px;border-radius:6px}
+.zs{width:100%;border-collapse:collapse;font-size:13px}.zs th{text-align:left;font-size:12px;color:var(--mute);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}.zs td{padding:7px 8px;border-bottom:1px solid var(--line2);white-space:nowrap}.zs .n{text-align:right}
+.kv{border-collapse:collapse;margin:10px 0;font-size:14px}.kv td{padding:4px 14px 4px 0;vertical-align:top}.kv td:first-child{color:var(--mute);white-space:nowrap}
+.log pre{max-height:220px;overflow:auto;font-size:12px;color:var(--soft);margin:10px 0 0}
+.briefg{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:16px;align-items:start}
+.secnav{display:flex;flex-direction:column;gap:4px}.nv{display:flex;justify-content:space-between;gap:8px;text-align:left;min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid transparent;background:none;color:var(--soft);cursor:pointer}.nv.on{background:var(--panel);border-color:var(--line);color:var(--ink)}
+.brief{font-size:15px;line-height:1.55}.brief .sp{height:10px}
+.confirm{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border-color:var(--blue)}
+.zt tr.urg td{background:rgba(255,123,114,.08)}.mac .note{max-width:70ch}
+@media(max-width:1500px){.botg{grid-template-columns:1fr}}@media(max-width:1000px){.botg,.briefg{grid-template-columns:1fr}.secnav{flex-direction:row;flex-wrap:wrap}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=(c.closest('table').rows[0].cells[i]?.textContent||'').replace(/\s*[↕▲▼]\s*$/,'')}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header><div class="wrap hd">
+  <a class="brand gt" href="#finder"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3FB950" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21V9"/><path d="M12 13c-3 0-5-2-5-5 3 0 5 2 5 5z"/><path d="M12 10c0-3 2-5 5-5 0 3-2 5-5 5z"/><path d="M5 21h14"/></svg><span id="brandName">Harvest Desk</span></a>
+  <nav aria-label="Main">
+    <a href="#today" id="nToday">Today</a>
+    <a href="#finder" id="nFinder">Trade Finder</a>
+    <a href="#bot" id="nBot">WITI Bot</a>
+    <a href="#zones" id="nZones">WITI Zones</a>
+    <a href="#positions" id="nPositions">My Positions</a>
+    <a href="#ohwatch" id="nOhw">OH Watchlist</a>
+    <a href="#alert" id="nAlert">Discord alert</a>
+  </nav>
+  <div class="scan"><span id="scanTxt"></span><button class="b blue" id="appBtn" type="button" hidden>Install as app</button><button class="b" id="scanBtn" type="button">Scan now</button></div>
+</div></header>
+<div class="wrap"><main id="app" aria-live="polite"></main></div>
+
+<script id="desk" type="application/json">{"edition": "etrade", "name": "Harvest Desk", "alerts": "Harvest Alerts", "scanTrigger": "", "cloudTrigger": "", "ohwTrigger": ""}</script>
+<script id="scan" type="application/json">null</script>
+<script>
+const DESK=JSON.parse(document.getElementById('desk').textContent),ETR=DESK.edition==='etrade';
+document.getElementById('brandName').textContent=DESK.name;
+
+{
+const C={ready:['#3FB950','rgba(63,185,80,0.15)'],verify:['#6CB6FF','rgba(108,182,255,0.15)'],watch:['#E3A13B','rgba(227,161,59,0.15)'],blocked:['#FF7B72','rgba(255,123,114,0.15)']};
+// kind: dh = Double Harvest, gh = Great Harvest (sold put, sold call, bought call), note = Structured Note (sold put, bought put)
+const SAMPLE=[
+ {t:'BAC',p:47.60,s:'Double Harvest',kind:'dh',put:46,cs:50,cl:51,credit:1.18,days:50,exp:'Jan 23',tone:'ready',status:'Ready',zl:44.70,zh:47.15,win:'81%',ret:18.4,score:79,size:'ok',sizeNote:'about $4,482 if assigned',earn:'Jan 14',zone:'ok',note:'Cost basis sits inside the WITI. Moon case still pays: $1.18 credit covers the $1 call width. Earnings Jan 14 lands before expiry.'},
+ {t:'UBER',p:83.10,s:'Structured Note',kind:'note',put:70,lp:65,credit:0.52,days:50,exp:'Jan 23',tone:'ready',status:'Ready',zl:70.50,zh:73.80,win:'88%',ret:81,score:74,size:'ok',earn:'',zone:'ok',note:'Sold put under the WITI. Clears both note rules: 15%+ protection and 80%+ a year.'},
+ {t:'PFE',p:26.40,s:'Double Harvest',kind:'dh',put:25,cs:27.5,cl:28,credit:0.62,days:50,exp:'Jan 23',tone:'ready',status:'Ready',zl:24.20,zh:25.90,win:'79%',ret:17.8,score:71,size:'ok',earn:'',zone:'ok',note:'Just clears the 16% floor. Small credit, so check the bid/ask before you place it.'},
+ {t:'JPM',p:321.08,s:'Great Harvest',kind:'gh',put:320,cs:320,cl:330,credit:24.40,days:50,exp:'Jan 23',tone:'verify',status:'Verify WITI',zl:292,zh:304,win:'72%',ret:34,score:66,size:'fail',sizeNote:'one contract is over your 13% cap',earn:'',zone:'warn',note:'Wick dipped into the zone last week. Open the weekly chart and confirm it held. One contract is over your 13% cap.'},
+ {t:'MU',p:98.40,s:'Double Harvest',kind:'dh',put:92,cs:105,cl:107,credit:2.30,days:50,exp:'Jan 23',tone:'verify',status:'Verify WITI',zl:88.50,zh:93.20,win:'76%',ret:17.9,score:63,size:'ok',earn:'',zone:'warn',note:'Departure candle is small. Check it is a real explosive green candle before trusting this zone.'},
+ {t:'FCX',p:44.80,s:'Double Harvest',kind:'dh',put:44,cs:47,cl:48,credit:0.72,days:50,exp:'Jan 23',tone:'watch',status:'Thin return',zl:43,zh:44.50,win:'70%',ret:11.6,score:52,size:'ok',earn:'',zone:'ok',note:'In the zone, but 11.6% a year is under your 16% floor, and the $0.72 credit does not cover the $1 call width. Wait for a better credit.'},
+ {t:'AAPL',p:278.20,s:'Double Harvest',kind:'dh',tone:'watch',status:'Wait for price',zl:255,zh:262,score:40,size:'ok',earn:'',zone:'ok',note:'Good zone, but price is 6.2% above it. Pinged when it gets within 2%.'},
+ {t:'CAVA',p:61.20,s:'Double Harvest',kind:'dh',put:60,cs:65,cl:67,credit:1.85,days:50,exp:'Jan 23',tone:'blocked',status:'Earnings Dec 10',zl:58.40,zh:60.90,win:'68%',ret:22.3,score:35,size:'ok',earn:'Dec 10',earnBlock:true,zone:'ok',note:'Earnings in 6 days. Look again after the report.'}
+];
+const KEY='harvestDesk.v1';
+const store={get(k){try{return JSON.parse(localStorage.getItem(KEY+'.'+k))}catch(e){return null}},set(k,v){try{localStorage.setItem(KEY+'.'+k,JSON.stringify(v))}catch(e){}}};
+const SCAN=(()=>{try{const d=JSON.parse(document.getElementById('scan').textContent);return d&&Array.isArray(d.trades)?d:null}catch(e){return null}})();
+store.set('trades',null); // the old paste-your-own-scan box is gone: drop anything it saved
+let mode=SCAN?'live':'sample';
+let trades=SCAN?SCAN.trades:SAMPLE, usingSample=mode==='sample', filter=store.get('filter')||'all', kindF=store.get('kindF')||'any', scanMsg='';
+const CAP=SCAN?.rules?.harvest_max_position_pct??11;
+const app=document.getElementById('app');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=(n,d=2)=>'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const k$=n=>'$'+Math.round(n).toLocaleString('en-US');
+const strike=n=>Number.isInteger(n)?String(n):String(n);
+const cleanProblem=x=>{const t=String(x),sym=t.split(':')[0];if(/429|Too Many Requests/.test(t))return sym+': tastytrade was busy, too many requests';const c=t.replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();return c.length>110?c.slice(0,110)+'…':c};
+const priced=r=>r.credit!=null&&r.put!=null;
+const cb=r=>priced(r)?r.put-r.credit:null;
+const fmtD=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'});
+const today=SCAN?new Date(SCAN.scannedAt.slice(0,10)+'T12:00:00'):new Date(2026,11,4);
+const plus=n=>{const d=new Date(today);d.setDate(d.getDate()+n);return d};
+const legsShort=r=>!priced(r)?'not priced':r.kind==='note'?`−${strike(r.put)}P +${strike(r.lp)}P`:`−${strike(r.put)}P −${strike(r.cs)}C +${strike(r.cl)}C`;
+const legsLong=r=>r.kind==='note'?`Sell ${strike(r.put)} put · Buy ${strike(r.lp)} put`:`Sell ${strike(r.put)} put · Sell ${strike(r.cs)} call · Buy ${strike(r.cl)} call`;
+const ck=s=>({mark:s==='ok'?'✓':s==='warn'?'!':'✕',fg:s==='ok'?'#3FB950':s==='warn'?'#E3A13B':'#FF7B72',bg:s==='ok'?'rgba(63,185,80,0.12)':s==='warn'?'rgba(227,161,59,0.12)':'rgba(255,123,114,0.12)'});
+const ruleOk=r=>Array.isArray(r.checks)?(r.checks.some(c=>c[0]==='fail'&&!/Earnings|cap|Max loss|WITI|zone/i.test(c[1]))?'fail':'ok'):!priced(r)?'warn':r.kind==='note'?((r.p-r.put)/r.p>=.15&&r.ret>=80?'ok':'fail'):(r.ret>=16&&r.credit>=(r.cl-r.cs)?'ok':'fail');
+const checks=r=>[['Rules',ruleOk(r)],['Zone',r.zone||'ok'],['Earnings',r.earnBlock?'fail':r.earn?'warn':'ok'],['Size cap',r.size||'ok']];
+const anchor=r=>'trade-'+String(r.t).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+const tone=r=>C[r.tone]?r.tone:'watch';
+function span(r,extra=[]){const vals=[r.zl,r.zh,r.p,...extra].filter(v=>v!=null);const lo=Math.min(...vals)*0.97,hi=Math.max(...vals)*1.03;return v=>Math.round((v-lo)/(hi-lo)*1000)/10}
+
+function notesTable(r){
+  const N=Array.isArray(r.notes)?r.notes:[];if(!N.length)return '';
+  return `<section class="sec"><h2>Structured Notes by expiration</h2>
+  <div class="scroll"><table class="stack nt"><thead><tr><th>Expires</th><th>Sell / buy put</th><th class="n">Credit</th><th class="n">Annualized</th><th class="n">Per 45 days</th><th class="n">Floor</th><th>Result</th></tr></thead><tbody>
+  ${N.map(n=>`<tr><td>${esc(n.exp)} · ${n.days}d</td>${n.ret==null?'<td>—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td>':`<td>${strike(n.put)} / ${strike(n.lp)}</td><td class="n">${k$(n.credit*100)}</td><td class="n" style="color:${n.ret>=n.floor?'#3FB950':'#FF7B72'};font-weight:700">${n.ret}%</td><td class="n">${n.per45}%</td>`}<td class="n">${n.floor}%/yr</td><td>${n.fails.length?`<span style="color:#FF7B72">✕ ${esc(n.fails.join(' · '))}</span>`:'<span style="color:#3FB950">✓ Passes</span>'}</td></tr>`).join('')}
+  </tbody></table></div>
+  <p class="fine">Per 45 days = what the note earns on what you risk, scaled to 45 days, to compare with a 45-day Harvest. Notes up to 90 days need ${'80'}%/yr; 180+ days need 25%/yr.</p></section>`}
+function card(r,i){
+  const [c,t]=C[tone(r)],pct=span(r,[cb(r)]),b=cb(r);
+  const dist=r.p>r.zh?((r.p-r.zh)/r.zh*100).toFixed(1)+'% above zone':r.p<r.zl?((r.zl-r.p)/r.zl*100).toFixed(1)+'% below zone':'In the zone';
+  const distC=r.p>r.zh*1.03||r.p<r.zl?'#E3A13B':'#3FB950';
+  const note=r.kind==='note';
+  const l3=note?'Protection':'Cost basis',v3=!priced(r)?'—':note?((r.p-r.put)/r.p*100).toFixed(1)+'%':$(b);
+  const ann=!priced(r)?'—':note?r.ret+'%':(r.credit/b*100*365/r.days).toFixed(1)+'%';
+  const l4='Moon/yr',v4=priced(r)?r.ret+'%':'—',retC=!priced(r)?'#E6EDF3':ruleOk(r)==='ok'?'#3FB950':'#FF7B72';
+  return `<article class="card" style="--c:${c};--t:${t}">
+  <div class="row"><div>
+    <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="lab">#${i+1}</span><span class="tk gt">${esc(r.t)}</span><span style="color:var(--soft)">${$(r.p)}</span></div>
+    <div style="font-size:13px;color:var(--mute);margin-top:2px">${priced(r)?esc(r.s)+' · '+esc(legsShort(r))+' · '+esc(r.exp)+' · '+r.days+'d':'Not priced yet'}</div>
+  </div><span class="pill">${esc(r.status)}</span></div>
+  <div class="well">
+    <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute)"><span>WITI zone ${$(r.zl)}–${$(r.zh)}</span><span style="color:${distC};font-weight:600">${dist}</span></div>
+    <div class="ruler" role="img" aria-label="Price ${$(r.p)}, zone ${$(r.zl)} to ${$(r.zh)}${b!=null?', cost basis '+$(b):''}">
+      <i style="left:0;right:0;top:11px;height:4px;background:var(--line);border-radius:2px"></i>
+      <i style="top:4px;height:18px;left:${pct(r.zl)}%;width:${pct(r.zh)-pct(r.zl)}%;background:rgba(63,185,80,0.28);border:1px solid #3FB950;border-radius:4px"></i>
+      ${b!=null?`<i style="top:2px;height:22px;width:2px;left:${pct(b)}%;background:#E3A13B"></i>`:''}
+      <i style="top:5px;width:14px;height:14px;margin-left:-7px;left:${pct(r.p)}%;background:#E6EDF3;border:3px solid #0D1117;border-radius:50%"></i>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--mute)"><span><span style="color:#3FB950">■</span> WITI zone</span><span><span style="color:#E3A13B">|</span> cost basis</span><span>● price now</span></div>
+  </div>
+  <div class="four">
+    <div><span class="lab">Credit</span><b>${priced(r)?k$(r.credit*100):'—'}</b></div>
+    <div><span class="lab">Win chance</span><b>${esc(r.win||'—')}</b></div>
+    <div><span class="lab">${l3}</span><b>${v3}</b></div>
+    <div><span class="lab">Annualized</span><b style="color:${note?retC:priced(r)?'#3FB950':'#E6EDF3'}">${ann}</b></div>
+    ${note?'':`<div><span class="lab">${l4}</span><b style="color:${retC}">${v4}</b></div>`}
+  </div>
+  <div class="chk">${checks(r).map(([l,s])=>{const k=ck(s);return `<span style="color:${k.fg};background:${k.bg}">${k.mark} ${l}</span>`}).join('')}</div>
+  <div class="note">${esc(r.note)}</div>
+  <div class="foot"><span>Setup score <b style="color:var(--ink)">${esc(r.score)}</b>/100</span><a class="b blue" href="#${anchor(r)}">Details</a></div>
+</article>`}
+
+function finder(){
+  const ranked=[...trades].sort((a,b)=>b.score-a.score);
+  const defs=[['all','All'],['ready','Ready'],['verify','Verify WITI'],['watch','Close'],['blocked','Blocked']];
+  const KINDS=[['any','All types'],['gh','Great Harvest'],['dh','Double Harvest'],['note','Structured Note']];
+  const ofKind=r=>kindF==='any'||(r.kind===kindF&&r.s!=='Not priced');
+  const pool=trades.filter(ofKind);
+  const shown=ranked.filter(ofKind).filter(r=>filter==='all'||tone(r)===filter);
+  const near=trades.filter(r=>r.p<=r.zh*1.02).length;
+  const etrNote=ETR?(()=>{const pt=new Date(new Date().toLocaleString('en-US',{timeZone:'America/Los_Angeles'})),wd=pt.getDay(),
+      today=pt.getFullYear()+'-'+String(pt.getMonth()+1).padStart(2,'0')+'-'+String(pt.getDate()).padStart(2,'0');
+    return wd>0&&wd<6&&mode==='live'&&!String(SCAN.scannedAt||'').startsWith(today)?`<section class="sec mac"><h2>Today’s scan needs E*TRADE</h2><p class="note">The scan reads E*TRADE, which needs your OK once a day. Open <a href="#positions">My Positions</a> → <b>Approve E*TRADE</b> before 6:45 AM PT. If it’s later, approve, then tap <b>Scan now</b>.</p></section>`:''})():'';
+  return etrNote+`<div class="top"><div><h1>Possible trades today</h1><p class="sub">Best setups first. Green cards pass every cheat-sheet rule. Click Details to see the WITI zone and the math.</p></div>
+  <div class="stats">
+    <div class="st"><small>Watching</small><b>${mode==='live'?SCAN.watched:usingSample?28:trades.length}</b></div>
+    <div class="st"><small>In or near a WITI</small><b style="color:var(--blue)">${near}</b></div>
+    <div class="st"><small>Ready</small><b style="color:var(--green)">${trades.filter(r=>tone(r)==='ready').length}</b></div>
+    <div class="st"><small>Buying power free</small><b>${SCAN&&mode==='live'&&SCAN.buyingPower!=null?k$(SCAN.buyingPower):'—'}</b></div>
+  </div></div>
+  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}</div>
+  <div class="bar" role="group" aria-label="Filter trades">${defs.map(([id,l])=>`<button type="button" class="f" data-f="${id}" aria-pressed="${filter===id}">${l} · ${id==='all'?pool.length:pool.filter(r=>tone(r)===id).length}</button>`).join('')}
+    <div class="key"><span><span class="dot" style="background:#3FB950"></span>Ready: passes every rule</span><span><span class="dot" style="background:#6CB6FF"></span>Check the weekly chart</span><span><span class="dot" style="background:#E3A13B"></span>Close, one thing off</span><span><span class="dot" style="background:#FF7B72"></span>Blocked</span></div></div>
+  <div class="grid">${shown.map(r=>card(r,ranked.indexOf(r))).join('')||`<div class="empty">No ${kindF==='any'?'trades':esc(KINDS.find(k=>k[0]===kindF)[1])+' trades'} in this group today.</div>`}</div>
+  <p class="fine">${usingSample?'Sample data. ':''}${mode==='live'&&SCAN.problems.length?'Skipped: '+esc(SCAN.problems.map(cleanProblem).join('; '))+'. ':''}The bot finds zones; you verify them on the weekly chart before any trade.</p>`}
+
+function bigRuler(r){
+  const b=cb(r),marks=[[b,'Cost basis','#E3A13B',3,1]];
+  if(r.kind==='note')marks.push([r.lp,'Bought put','#3FB950',2],[r.put,'Sold put','#FF7B72',2]);
+  else marks.push([r.put,'Sold put','#FF7B72',2],[r.cs,'Sold call','#FF7B72',2],[r.cl,'Bought call','#3FB950',2]);
+  const pct=span(r,marks.map(m=>m[0]));let maxL=0;
+  const all=[...marks,[r.p,'Price now','#E6EDF3',0,1]].sort((a,b)=>a[0]-b[0]);
+  // stagger labels that sit close together
+  const gap=Math.max(10,9000/Math.max(300,app.clientWidth-44));let lvls=[];const labels=all.map(m=>{const x=pct(m[0]);let lvl=0;while(lvls[lvl]!=null&&x-lvls[lvl]<gap)lvl++;lvls[lvl]=x;maxL=Math.max(maxL,lvl);return `<span style="left:${x}%;top:${96+lvl*36}px;color:${m[2]};font-weight:${m[4]?700:400}">${m[1]}<br>${$(m[0])}</span>`}).join('');
+  return `<div class="big" style="height:${134+maxL*36}px" role="img" aria-label="${esc(all.map(m=>m[1]+' '+$(m[0])).join(', '))}; WITI zone ${$(r.zl)} to ${$(r.zh)}">
+    <i style="top:18px;height:60px;left:${pct(r.zl)}%;width:${pct(r.zh)-pct(r.zl)}%;background:rgba(63,185,80,0.25);border:1px solid #3FB950;border-radius:6px"></i>
+    <i style="top:46px;left:0;right:0;height:3px;background:var(--line)"></i>
+    ${marks.filter(m=>m[3]).map(m=>`<i style="top:8px;height:80px;left:${pct(m[0])}%;width:${m[3]}px;background:${m[2]}"></i>`).join('')}
+    <i style="top:37px;left:${pct(r.p)}%;margin-left:-10px;width:20px;height:20px;border-radius:50%;background:#E6EDF3;border:4px solid #0D1117"></i>
+    ${labels}</div>
+    <div style="font-size:13px;font-weight:700;color:#7EE787;margin-top:4px"><span style="color:#3FB950">■</span> WITI ${$(r.zl)}–${$(r.zh)}</div>`}
+
+function detail(r){
+  const [c,t]=C[tone(r)],b=cb(r),note=r.kind==='note',inZ=v=>v>=r.zl&&v<=r.zh;
+  const head=`<a href="#finder" style="font-size:14px;text-decoration:none">← Back to Trade Finder</a>
+  <div class="top" style="align-items:center"><div>
+    <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px"><h1 style="font-size:34px">${esc(r.t)} · ${esc(r.s)}</h1><span style="font-size:20px;color:var(--soft)">${$(r.p)}</span><span class="pill" style="--c:${c};--t:${t};font-size:13px;padding:6px 12px">${esc(r.status)}</span></div>
+    <div class="sub">${priced(r)?esc(legsLong(r))+' · Expires '+esc(r.exp)+' ('+r.days+' days) · 1 contract':'Not priced yet'}</div>
+  </div><div class="score"><b class="gt" style="color:${c}">${esc(r.score)}</b><div style="font-size:13px;color:var(--mute);line-height:1.4">Setup score out of 100<br>70+ is Ready</div></div></div>`;
+  if(!priced(r))return head+`<section class="sec"><h2>Waiting for price</h2><p class="note">${esc(r.note)}</p><p class="fine">WITI zone ${$(r.zl)}–${$(r.zh)} · price now ${$(r.p)}. The bot prices the trade once price is within 10% of the zone. <a href="#${zKey(r.t)}">How this WITI was found →</a></p></section>`+notesTable(r);
+  const risk=note?(r.put-r.lp)*100-r.credit*100:b*100, perTrade=note?r.credit/(r.put-r.lp-r.credit)*100:r.credit/b*100;
+  const width=note?r.put-r.lp:r.cl-r.cs, moon=r.credit*100-width*100;
+  const tiles=[['Credit you collect',k$(r.credit*100),`${$(r.credit)} a share, ${note?'at bid/ask':'at the middle'}`,''],
+    note?['Protection',((r.p-r.put)/r.p*100).toFixed(1)+'%','drop before the sold put','']:['Cost basis',$(b),`${strike(r.put)} put − ${$(r.credit)} credit`,'#E3A13B'],
+    ...(note?[['Annualized return',r.ret+'%',`${perTrade.toFixed(2)}% on what you risk × 365 ÷ ${r.days} days`,ruleOk(r)==='ok'?'#3FB950':'#FF7B72']]:[
+      ['Annualized return',(perTrade*365/r.days).toFixed(1)+'%',`${perTrade.toFixed(2)}% in ${r.days} days, × 365 ÷ ${r.days}`,'#3FB950'],
+      ['Moon-case return a year',r.ret+'%',`${(moon/100/b*100).toFixed(2)}% a trade if called away × ${Math.max(1,Math.floor(365/r.days))} trades`,ruleOk(r)==='ok'?'#3FB950':'#FF7B72']]),
+    ['Win chance',esc(r.win),note?'stays above the sold put':'stays above cost basis',''],
+    [note?'Most you can lose':'Price to cost basis',note?k$(risk):((b/r.p-1)*100).toFixed(1)+'%',note?'put width − credit':'room before you lose','']];
+  const rules=Array.isArray(r.checks)&&r.checks.length?r.checks.map(([st,l,d])=>[st,l,d]):note?[
+    [r.days>=45&&r.days<=53?'ok':'warn','Entry 45–53 days out',r.days+' days'],
+    [r.put<=r.zh?'ok':'fail','Sold put at or under the WITI',`$${strike(r.put)} vs zone ${$(r.zl)}–${$(r.zh)}`],
+    [(r.p-r.put)/r.p>=.15?'ok':'fail','15% protection or better',((r.p-r.put)/r.p*100).toFixed(1)+'%'],
+    [r.ret>=80?'ok':'fail','80% a year or better',r.ret+'%'],
+    [r.size||'ok',`Fits your ${CAP}% position cap`,r.sizeNote||(r.size==='ok'?'yes':'check it')]]:[
+    [r.days>=45&&r.days<=53?'ok':'warn','Entry 45–53 days out',r.days+' days'],
+    [inZ(r.put)?'ok':'fail','Put sold at the WITI',`$${strike(r.put)} ${inZ(r.put)?'is inside':'is outside'} ${$(r.zl)}–${$(r.zh)}`],
+    [inZ(b)?'ok':'fail','Cost basis inside the WITI',$(b)],
+    [r.ret>=16?'ok':'fail','16% a year or better',r.ret+'%'],
+    [moon>=0?'ok':'fail','Moon check: credit covers the call width',`${$(r.credit)} vs ${$(width)}`],
+    [r.size||'ok',`Fits your ${CAP}% position cap`,r.sizeNote||(r.size==='ok'?'yes':'check it')]];
+  if(Array.isArray(r.checks)){rules.length=0;r.checks.forEach(c=>rules.push(c))}
+  else if(r.earn)rules.push([r.earnBlock?'fail':'warn',`Earnings ${r.earn}${r.earnBlock?', too soon':', before expiry'}`,r.earnBlock?'wait for the report':'your call: thesis intact?']);
+  const ends=note?[['#3FB950',`Stays above $${strike(r.put)}`,'Keep '+k$(r.credit*100),'Both options expire'],
+      ['#E3A13B',`Between $${strike(r.lp)} and $${strike(r.put)}`,'Partial loss','Or roll the put at 21 days'],
+      ['#FF7B72',`Below $${strike(r.lp)}`,'Lose '+k$(risk),'The most this trade can lose']]:[
+      ['#3FB950',`Stays $${strike(r.put)}–$${strike(r.cs)}`,'Keep '+k$(r.credit*100),'All options expire'],
+      [moon>=0?'#6CB6FF':'#FF7B72',`Moon: above $${strike(r.cl)}`,(moon>=0?'Keep ':'Lose ')+k$(Math.abs(moon)),`${k$(r.credit*100)} − ${k$(width*100)} call width`],
+      ['#E3A13B',`Below $${strike(r.put)}`,`Own 100 at ${$(b)}`,'Or roll the put at 21 days']];
+  const rgba=h=>{const n=parseInt(h.slice(1),16);return `${n>>16},${n>>8&255},${n&255}`};
+  const order=note?`sell the ${strike(r.put)} put and buy the ${strike(r.lp)} put`:`sell the ${strike(r.put)} put, sell the ${strike(r.cs)} call and buy the ${strike(r.cl)} call`;
+  return head+`<div class="tiles">${tiles.map(([l,v,s,col])=>`<div><span class="lab">${l}</span><b style="${col?'color:'+col:''}">${v}</b><span class="lab">${s}</span></div>`).join('')}</div>
+  <section class="sec"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline"><h2 style="margin:0">Where the trade sits against the WITI zone</h2><span style="display:flex;gap:16px;font-size:14px"><a href="#${zKey(r.t)}">How this WITI was found</a><a href="https://www.tradingview.com/chart/?symbol=${encodeURIComponent(r.t)}&interval=W" target="_blank" rel="noopener">Open weekly chart ↗</a></span></div>
+    ${bigRuler(r)}
+    <p style="margin:12px 0 0;font-size:14px;color:var(--soft)">${esc(r.note)} Price is ${r.p>r.zh?$(r.p-r.zh)+' ('+((r.p-r.zh)/r.zh*100).toFixed(1)+'%) above the top of the zone':r.p<r.zl?'below the zone':'inside the zone'}.</p></section>
+  <div class="cols">
+    <section class="sec"><h2>Cheat-sheet rules</h2><ul class="rules">${rules.map(([s,l,d])=>{const k=ck(s);return `<li><span style="color:${k.fg};font-weight:700;width:16px">${k.mark}</span><span>${l} <em>· ${esc(d)}</em></span></li>`}).join('')}</ul></section>
+    <section class="sec"><h2>Check these on the weekly chart</h2><ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--soft)"><li>Base candle has wicks longer than its body.</li><li>Next candle is a big green candle that closes well above the base.</li><li>No weekly wick has gone below ${$(r.zl)} since. If one has, the zone is dead.</li></ol>
+      <div class="well" style="margin-top:14px;font-size:13px;color:var(--soft)"><b style="color:var(--ink)">In tastytrade:</b> open the ${esc(r.exp)} chain, ${order} as one order. Limit price at the middle, ${$(r.credit)} credit.</div></section>
+  </div>
+  <section class="sec"><h2>How it can end, and the 21-day plan</h2>
+    <div class="ends">${ends.map(([col,a,v,s])=>`<div style="background:rgba(${rgba(col)},0.10);border-color:rgba(${rgba(col)},0.4)"><span class="lab">${a}</span><b style="color:${col}">${v}</b><span style="font-size:13px;color:var(--soft)">${s}</span></div>`).join('')}</div>
+    <div class="steps"><span>${fmtD(today)} · open</span><span>Until ${fmtD(plus(r.days-21))} · do nothing (take profit at 50–80% if you want)</span><span>${fmtD(plus(r.days-21))} · 21 days: roll only the put if needed</span><span>${fmtD(plus(r.days-3))}–${fmtD(plus(r.days))} · ${note?'close the spread if the put is in the money':'close call spread if in the money'}</span></div></section>
+  <p class="fine">${usingSample?'Sample data to show the layout.':''}</p>`+notesTable(r)}
+
+function alertView(){
+  const by=tn=>[...trades].filter(r=>tone(r)===tn).sort((a,b)=>b.score-a.score);
+  const R=by('ready'),V=by('verify'),W=by('watch'),r=R[0],v=V[0];
+  const em=r?`<div class="em" style="--c:#3FB950"><div class="h">READY · SCORE ${esc(r.score)}</div><div class="tt" style="font-size:16px">${esc(r.t)} · ${esc(r.s)} · ${$(r.p)}</div>
+    <div class="g3"><div><b>Trade</b>${esc(legsShort(r))}</div><div><b>Expires</b>${esc(r.exp)} · ${r.days}d</div><div><b>Credit</b>${k$(r.credit*100)}</div><div><b>WITI zone</b>${$(r.zl)}–${$(r.zh)}</div><div><b>${r.kind==='note'?'Protection':'Cost basis'}</b>${r.kind==='note'?((r.p-r.put)/r.p*100).toFixed(1)+'%':$(cb(r))+(cb(r)>=r.zl&&cb(r)<=r.zh?' (in zone)':'')}</div><div><b>Return/yr</b>${r.ret}%</div></div>
+    <div style="font-size:13px">${checks(r).map(([l,s])=>s==='ok'?'✓ '+l:`<span style="color:#F0B232">! ${l==='Earnings'&&r.earn?'Earnings '+esc(r.earn):l}</span>`).join(' ')}</div>
+    <a href="#${anchor(r)}" style="font-size:13px">Open in Harvest Desk</a></div>`:'';
+  const ve=v?`<div class="em" style="--c:#6CB6FF;gap:6px"><div class="h">VERIFY WITI · SCORE ${esc(v.score)}</div><div class="tt" style="font-size:15px">${esc(v.t)} · ${esc(v.s)} · ${$(v.p)}</div><div>Zone ${$(v.zl,0)}–${$(v.zh,0)}${priced(v)?' · cost basis '+$(cb(v))+' · '+v.ret+'%/yr':''}</div><div style="font-size:13px;color:#B5BAC1">${esc(v.note.split('.')[0])}.</div></div>`:'';
+  const gap=w=>w.p>w.zh?(w.p-w.zh)/w.zh*100:w.p>=w.zl?0:(w.p-w.zl)/w.zl*100;
+  const where=w=>{const g=gap(w);return g===0?'in the zone':g>0?g.toFixed(1)+'% above zone':(-g).toFixed(1)+'% below zone'};
+  const blk=w=>{const f=(w.checks||[]).find(c=>Array.isArray(c)&&c[0]==='fail');return f?'✕ '+f[1]+' ('+String(f[2]).split(', ')[0]+')':w.status||'Not ready'};
+  const close=[...W,...by('blocked')],P=close.filter(priced).sort((a,b)=>b.ret-a.ret),U=close.filter(w=>!priced(w)).sort((a,b)=>gap(a)-gap(b));
+  const cnt={};close.forEach(w=>{cnt[w.status]=(cnt[w.status]||0)+1});
+  const BANDS=[[-1e9,0,'Below the zone'],[0,1e-9,'In the zone'],[1e-9,5,'Within 5%'],[5,10,'5–10% above'],[10,20,'10–20% above'],[20,1e9,'More than 20% above']];
+  const we=(P.length?`<div class="em" style="--c:#E3A13B;gap:10px"><div class="tt" style="font-size:15px">Best of the rest · ${P.length} priced, not ready</div>
+    <div class="dl">${P.map((w,i)=>(i===8?'<div class="cut">Discord post stops here · the rest are only in the app</div>':'')+`<div><a href="#${anchor(w)}"><b>${esc(w.t)}</b></a> · ${esc(w.s)} · <b style="color:#F2F3F5">${w.ret}%/yr</b> · ${where(w)}<span>↳ ${esc(blk(w))}</span></div>`).join('')}</div>
+    <div style="font-size:13px;color:#B5BAC1">Held back by: ${Object.entries(cnt).sort((a,b)=>b[1]-a[1]).map(([k,n])=>n+' '+esc(k.toLowerCase())).join(' · ')}</div></div>`:'')
+   +(U.length?`<div class="em" style="--c:#6CB6FF;gap:10px"><div class="tt" style="font-size:15px">Nearest WITI zones · no trade priced yet (${U.length})</div>
+    ${BANDS.map(([lo,hi,lab])=>{const g=U.filter(w=>{const d=gap(w);return d>=lo&&d<hi});return g.length?`<div class="band"><div class="bl">${lab} · ${g.length}</div><div class="bg">${g.map(w=>`<a href="#${anchor(w)}"><b>${esc(w.t)}</b> <span>${gap(w)===0?'in':gap(w)<0?'−'+(-gap(w)).toFixed(1)+'%':gap(w).toFixed(1)+'%'}</span></a>`).join('')}</div></div>`:''}).join('')}
+    <div style="font-size:12px;color:#B5BAC1">% = how far price is above the zone top. The Discord post lists the nearest 10.</div></div>`:'');
+  return `<div><h1>Discord alert preview</h1><p class="sub">What the morning post in #trade-alerts looks like, built from the same trades as the Trade Finder.</p></div>
+  <div class="dc">
+    <div style="font-size:13px;color:#B5BAC1;border-bottom:1px solid #3F4147;padding-bottom:10px"># trade-alerts · ${esc(DESK.alerts)}</div>
+    <div style="display:flex;gap:12px"><div style="width:40px;height:40px;border-radius:50%;background:#238636;flex-shrink:0;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21V9"/><path d="M12 13c-3 0-5-2-5-5 3 0 5 2 5 5z"/><path d="M12 10c0-3 2-5 5-5 0 3-2 5-5 5z"/></svg></div>
+    <div style="display:flex;flex-direction:column;gap:8px;flex:1">
+      <div><b style="color:#F2F3F5">OH WITI Bot</b> <span style="font-size:10px;font-weight:700;background:#5865F2;color:#fff;padding:1px 4px;border-radius:3px">APP</span> <span style="font-size:12px;color:#B5BAC1">${mode==='live'?esc(SCAN.scannedLabel):'Today at 6:45 AM'}</span></div>
+      <div>Morning scan: <b style="color:#F2F3F5">${R.length} Ready</b> · ${V.length} to verify · ${mode==='live'?SCAN.watched:usingSample?28:trades.length} watched</div>
+      ${em}${ve}${we}
+    </div></div>
+    <div style="font-size:12px;color:#B5BAC1">Same colors as the app: green Ready, blue verify and nearest zones, amber best of the rest. One short post a morning; tap through for the full picture.</div>
+  </div>`}
+
+
+// ---- WITI Zones: every live zone, and how each was identified ----
+let ZD=null,zdErr='',zFilter=store.get('zfilter')||'all',zQuery='';
+const zLoad=()=>ZD||zdErr?Promise.resolve():fetch('zones.json').then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{ZD=d}).catch(()=>{zdErr='The candle data (zones.json) didn’t load, so the charts can’t be drawn. The list still works.'});
+const zKey=t=>'zone-'+String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+const zDist=r=>r.p<=r.zh?0:(r.p-r.zh)/r.zh*100;
+const zBand=r=>{const d=zDist(r);return d===0?'in':d<=10?'near':d<=25?'mid':'far'};
+const wk=s=>new Date(s+'T12:00:00');
+const wkTxt=s=>wk(s).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+const addW=(s,n)=>{const d=wk(s);d.setDate(d.getDate()+7*n);return d};
+const recentTest=r=>(r.tested||[]).some(d=>(today-wk(d))/864e5<=7*(SCAN?.rules?.verify_recent_test_weeks??4)+6);
+
+function zonesView(){
+  const rows=trades.filter(r=>r.zl!=null&&r.zh!=null).sort((a,b)=>zDist(a)-zDist(b));
+  const defs=[['all','All'],['in','In the zone'],['near','Within 10%'],['mid','10–25% above'],['far','Further']];
+  const q=zQuery.trim().toUpperCase();
+  const shown=rows.filter(r=>(zFilter==='all'||zBand(r)===zFilter)&&(!q||String(r.t).includes(q)));
+  const strong=ZD?Object.values(ZD).filter(z=>z.strong).length:null;
+  return `<div class="top"><div><h1>WITI zones</h1><p class="sub">Every live demand zone on the watchlist, closest to price first. Open one to see how the bot found it.</p></div>
+  <div class="stats">
+    <div class="st"><small>Live zones</small><b>${rows.length}</b></div>
+    <div class="st"><small>Price in the zone</small><b style="color:var(--green)">${rows.filter(r=>zBand(r)==='in').length}</b></div>
+    <div class="st"><small>Within 10%</small><b style="color:var(--blue)">${rows.filter(r=>zBand(r)==='near').length}</b></div>
+    <div class="st"><small>Strong departures</small><b>${strong??'—'}</b></div>
+  </div></div>
+  ${howTo()}
+  <div class="bar" role="group" aria-label="Filter zones">${defs.map(([id,l])=>`<button type="button" class="f" data-zf="${id}" aria-pressed="${zFilter===id}">${l} · ${id==='all'?rows.length:rows.filter(r=>zBand(r)===id).length}</button>`).join('')}
+    <input id="zq" class="zq" type="search" placeholder="Find a ticker" aria-label="Find a ticker" value="${esc(zQuery)}" autocomplete="off"></div>
+  <div class="scroll zt"><table class="stack"><thead><tr><th>Ticker</th><th class="n">Price</th><th class="n">WITI zone</th><th class="n">Above zone</th><th>Base week</th><th>Departure</th><th>Tests</th><th>Trade today</th></tr></thead>
+  <tbody>${shown.map(r=>{const z=ZD&&ZD[r.t],d=zDist(r),[c]=C[tone(r)];
+    return `<tr><td><a class="zt-t" href="#${zKey(r.t)}">${esc(r.t)}</a></td><td class="n">${$(r.p)}</td><td class="n">${$(r.zl)}–${$(r.zh)}</td>
+    <td class="n" style="color:${d===0?'var(--green)':d<=10?'var(--blue)':'var(--mute)'}">${d===0?'In zone':'+'+d.toFixed(1)+'%'}</td>
+    <td>${r.base?esc(wkTxt(r.base)):'—'}</td><td data-v="${z?(z.ratio??(z.dep.c[3]-z.dep.c[0])/z.median):''}">${z?(z.strong?'Strong':'<span style="color:var(--amber)">Small, verify</span>')+` · ${(z.ratio??(z.dep.c[3]-z.dep.c[0])/z.median).toFixed(1)}×`:'—'}</td>
+    <td data-v="${(r.tested||[]).length}">${(r.tested||[]).length?`${r.tested.length} held${recentTest(r)?' · <span style="color:var(--amber)">recent</span>':''}`:'Untested'}</td>
+    <td><a href="#${anchor(r)}" style="color:${c};text-decoration:none">${esc(r.status)}</a></td></tr>`}).join('')||'<tr><td colspan="8" class="empty">No zones match.</td></tr>'}</tbody></table></div>
+  <p class="fine">${zdErr?esc(zdErr)+' ':''}Zones come from completed weekly candles over the last 5 years. Only the nearest live zone at or under price is listed for each ticker.</p>`}
+
+function howTo(){
+  return `<details class="how" ${store.get('howOpen')===false?'':'open'}><summary>How a WITI is identified</summary>
+  <div class="howg"><svg viewBox="0 0 360 210" role="img" aria-label="A base candle with long wicks, then a large green departure candle. The WITI box runs from the base body top down to the lowest wick.">
+    <rect x="20" y="128" width="320" height="52" fill="rgba(108,182,255,.14)" stroke="#6CB6FF" stroke-dasharray="4 3"/>
+    <rect x="20" y="98" width="320" height="30" fill="rgba(227,161,59,.10)"/>
+    <line x1="120" y1="98" x2="120" y2="180" stroke="#C9D1D9" stroke-width="2"/><rect x="110" y="128" width="20" height="10" fill="#FF7B72"/>
+    <line x1="170" y1="40" x2="170" y2="168" stroke="#3FB950" stroke-width="2"/><rect x="158" y="50" width="24" height="108" fill="#3FB950"/>
+    <line x1="220" y1="30" x2="220" y2="70" stroke="#3FB950" stroke-width="2"/><rect x="210" y="36" width="20" height="26" fill="#3FB950"/>
+    <text x="120" y="200" text-anchor="middle">Base</text><text x="170" y="22" text-anchor="middle">Departure</text>
+    <text x="336" y="118" text-anchor="end" fill="#E3A13B">price-action zone</text><text x="336" y="160" text-anchor="end" fill="#6CB6FF">WITI box</text>
+  </svg>
+  <ol class="howl">
+    <li><b>Base candle.</b> On the weekly chart, a candle whose upper and lower wicks are both longer than its body. Red or green.</li>
+    <li><b>Departure candle.</b> The next week, an explosive green candle: body at least 1.5× the typical weekly body (2.5× or more counts as strong) that closes above the base’s high.</li>
+    <li><b>The box.</b> From the top of the base body down to the lowest wick of the two candles. The strip from the body top up to the base’s high wick is the price-action zone.</li>
+    <li><b>Still live?</b> A later wick into the box that stays above its bottom is a test that held. Any wick below the bottom kills the zone, even if the week closes back inside.</li>
+  </ol></div></details>`}
+
+function zoneDetail(r){
+  const z=ZD&&ZD[r.t],[c,t]=C[tone(r)],d=zDist(r);
+  const head=`<a href="#zones" style="font-size:14px;text-decoration:none">← All WITI zones</a>
+  <div class="top" style="align-items:center"><div>
+    <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px"><h1 style="font-size:34px">${esc(r.t)} WITI ${$(r.zl)}–${$(r.zh)}</h1><span style="font-size:20px;color:var(--soft)">${$(r.p)}</span>
+    <span class="pill" style="--c:${d===0?'#3FB950':'#6CB6FF'};--t:${d===0?'rgba(63,185,80,.14)':'rgba(108,182,255,.14)'};font-size:13px;padding:6px 12px">${d===0?'Price in the zone':'+'+d.toFixed(1)+'% above'}</span></div>
+    <div class="sub">Base week of ${esc(r.base?wkTxt(r.base):'—')} · Trade today: <a href="#${anchor(r)}" style="color:${c}">${esc(r.s)} · ${esc(r.status)}</a> · <a href="https://www.tradingview.com/chart/?symbol=${encodeURIComponent(r.t)}&interval=W" rel="noopener">Weekly chart on TradingView ↗</a></div>
+  </div></div>`;
+  if(!z)return head+`<section class="sec"><p class="note">${zdErr?esc(zdErr):ZD?'No candle data was saved for this ticker in the last scan.':'Loading the candles…'}</p></section>`;
+  const [bo,bh,bl,bc]=z.base.c,[do_,dh,dl,dc]=z.dep.c;
+  const bTop=Math.max(bo,bc),bBot=Math.min(bo,bc),bBody=bTop-bBot,up=bh-bTop,lo=bBot-bl,dBody=dc-do_,ratio=z.ratio??dBody/z.median;
+  const amt=(a,b)=>Math.abs(a-b)<0.01?[a.toFixed(3),b.toFixed(3)].map(v=>'$'+v):[$(a),$(b)];
+  const recent=recentTest(r);
+  const steps=[
+    ['Base candle',wkTxt(z.base.day),[[true,`Upper wick ${amt(up,bBody)[0]} is longer than the body ${amt(up,bBody)[1]}`],[true,`Lower wick ${amt(lo,bBody)[0]} is longer than the body ${amt(lo,bBody)[1]}`]]],
+    ['Departure candle',wkTxt(z.dep.day),[[dc>do_,`Green: opened ${$(do_)}, closed ${$(dc)}`],
+      [ratio>=2.5?true:ratio>=1.5?'warn':false,`Body ${$(dBody)} is ${ratio.toFixed(1)}× the typical weekly body of ${$(z.median)} (needs 1.5×; 2.5× is strong)`],
+      [dc>bh,`Closed ${$(dc)}, above the base’s high of ${$(bh)}`]]],
+    ['The box','',[[true,`Top ${$(z.top)}: the base body top`],[true,`Bottom ${$(z.bottom)}: the lowest wick, ${bl<=dl?'the base’s':'the departure’s'}`],[true,`Price-action zone ${$(z.top)}–${$(z.pa)}: up to the base’s high wick`]]],
+    ['Since then','',[[true,`No weekly wick below ${$(z.bottom)}: the zone is live`],
+      [recent?'warn':true,z.tests.length?`Tested and held ${z.tests.length} time${z.tests.length>1?'s':''}, last the week of ${wkTxt(z.tests[z.tests.length-1])}${recent?'. Recent: confirm it held on the chart':''}`:'Not tested since it formed']]]];
+  const mark=v=>ck(v===true?'ok':v==='warn'?'warn':'fail');
+  return head+`<div class="cols">
+    <section class="sec" style="display:flex;flex-direction:column"><h2>How it formed</h2><p class="fine">Weekly candles around the base, week of ${esc(wkTxt(z.close.start))} on.</p><div class="fig zf"><svg data-chart="close" aria-label="Weekly candles around the base and departure"></svg></div></section>
+    <section class="sec"><h2>Why it counts</h2>${steps.map(([h,when,items])=>`<h3 class="zh">${h}${when?` <em>· week of ${esc(when)}</em>`:''}</h3><ul class="rules">${items.map(([v,txt])=>{const k=mark(v);return `<li><span style="color:${k.fg};font-weight:700;width:16px;flex:none">${k.mark}</span><span>${esc(txt)}</span></li>`}).join('')}</ul>`).join('')}</section>
+  </div>
+  <section class="sec"><h2>Since then: the last ${z.recent.c.length} weeks</h2><p class="fine">The blue box is the WITI, amber is the price-action zone. Dots under a candle mark a test that held.</p><div class="fig zf2"><svg data-chart="recent" aria-label="The last weekly candles with the WITI zone"></svg></div></section>
+  ${z.others.length?`<section class="sec"><h2>Other live zones further down</h2><ul class="rules">${z.others.map(o=>`<li><span>${$(o.bottom)}–${$(o.top)}</span><em>base week of ${esc(wkTxt(o.base))} · ${((r.p-o.top)/o.top*100).toFixed(1)}% under price</em></li>`).join('')}</ul></section>`:''}
+  <p class="fine">The bot finds zones from the numbers; check the weekly chart yourself before any trade.</p>`}
+
+let zObs=[];
+function drawCharts(r){
+  zObs.forEach(o=>o.disconnect());zObs=[];
+  const z=ZD&&r&&ZD[r.t];if(!z)return;
+  document.querySelectorAll('svg[data-chart]').forEach(svg=>{
+    const which=svg.dataset.chart,set=z[which];
+    const draw=()=>{svg.innerHTML=candles(svg.clientWidth,svg.clientHeight,set,z,r,which)};
+    const ro=new ResizeObserver(draw);ro.observe(svg);zObs.push(ro)});
+}
+
+function candles(W,H,set,z,r,which){
+  if(W<50||H<50)return '';
+  const cs=set.c,n=cs.length,gut=W<520?62:78,padT=26,padB=40,w=W-gut-8;
+  const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const days=cs.map((_,i)=>iso(addW(set.start,i)));
+  const lo=Math.min(...cs.map(c=>c[2]),z.bottom)*0.98,hi=Math.max(...cs.map(c=>c[1]),z.pa,which==='recent'?r.p:0)*1.02;
+  const y=v=>padT+(hi-v)/(hi-lo)*(H-padT-padB),step=w/n,bw=Math.max(2,Math.min(18,step*0.62));
+  const x=i=>8+step*(i+.5),bi=days.indexOf(z.base.day),di=days.indexOf(z.dep.day);
+  const boxX=which==='recent'&&bi<0?0:x(Math.max(bi,0))-step/2;
+  const tests=new Set(z.tests);let s='';
+  s+=`<rect x="${boxX}" y="${y(z.pa)}" width="${8+w-boxX}" height="${y(z.top)-y(z.pa)}" fill="rgba(227,161,59,.10)"/>`;
+  s+=`<rect x="${boxX}" y="${y(z.top)}" width="${8+w-boxX}" height="${y(z.bottom)-y(z.top)}" fill="rgba(108,182,255,.14)" stroke="#6CB6FF" stroke-dasharray="4 3"/>`;
+  cs.forEach((c,i)=>{const [o,h,l,cl]=c,up=cl>=o,col=up?'#3FB950':'#FF7B72',top=y(Math.max(o,cl)),bh=Math.max(1,Math.abs(y(o)-y(cl)));
+    const hl=i===bi||i===di;
+    s+=`<line x1="${x(i)}" y1="${y(h)}" x2="${x(i)}" y2="${y(l)}" stroke="${hl?'#E6EDF3':col}" stroke-width="${hl?2:1}"/>`;
+    s+=`<rect x="${x(i)-bw/2}" y="${top}" width="${bw}" height="${bh}" fill="${col}"${hl?' stroke="#E6EDF3" stroke-width="1.5"':''}/>`;
+    if(tests.has(days[i]))s+=`<circle cx="${x(i)}" cy="${Math.min(H-padB+10,y(l)+8)}" r="3" fill="#6CB6FF"/>`});
+  const tag=which==='close'||step>=14;
+  if(tag&&bi>=0)s+=`<text x="${x(bi)}" y="${Math.min(H-24,y(cs[bi][2])+18)}" text-anchor="middle" class="cl">Base</text>`;
+  if(tag&&di>=0)s+=`<text x="${x(di)}" y="${Math.max(14,y(cs[di][1])-8)}" text-anchor="middle" class="cl">Departure</text>`;
+  if(which==='recent')s+=`<line x1="8" x2="${8+w}" y1="${y(r.p)}" y2="${y(r.p)}" stroke="#C9D1D9" stroke-dasharray="2 4"/>`;
+  // price labels in the right gutter, nudged apart so none overlap
+  const labs=[[z.pa,'PA '+$(z.pa),'#E3A13B'],[z.top,'Top '+$(z.top),'#6CB6FF'],[z.bottom,'Bot '+$(z.bottom),'#6CB6FF']];
+  if(which==='recent')labs.push([r.p,'Now '+$(r.p),'#E6EDF3']);
+  labs.sort((a,b)=>b[0]-a[0]);let last=-99;
+  labs.forEach(([v,t,col])=>{let yy=Math.max(y(v)+4,last+14);last=yy;s+=`<text x="${W-4}" y="${yy}" text-anchor="end" fill="${col}" class="gl">${W<520?t.replace(/^(\w+) /,''):t}</text>`});
+  const every=Math.max(1,Math.ceil(n/(W<520?4:8)));
+  days.forEach((d,i)=>{if(i%every===0)s+=`<text x="${i?x(i):2}" y="${H-6}" text-anchor="${i?'middle':'start'}" class="al">${(which==='close'?wk(d).toLocaleDateString('en-US',{month:'short',day:'numeric'}):wk(d).toLocaleDateString('en-US',{month:'short',year:'2-digit'}).replace(/ (\d\d)$/," ’$1"))}</text>`});
+  return s;
+}
+
+
+// ---- Mac tools: Jarvis (Briefing, Positions) and the OH WITI Bot, run on the iMac by the installed app.
+// Read-only like the Harvest app: nothing here places, changes or cancels a trade.
+const MAC={desk:null,state:'checking',home:'',busy:{},msg:{},brief:null,bot:null,botLog:[],rules:null,window:[45,53],
+  ticker:null,pick:null,onlyPass:store.get('onlyPass')!==false,onlyZone:store.get('onlyZone')!==false,onlyTodo:false,posPick:null,attnPick:0,confirmPost:false};
+const P={jarvis:()=>MAC.home+'/jarvis',witi:()=>MAC.home+'/witi-bot',bridge:()=>MAC.home+'/harvest-app/harvest_app/bridge_jarvis.py'};
+const HINTS={etrade:'To fix: click Approve E*TRADE for today (top right), finish the approval, then Run briefing again.',oh:'If it says you’re signed out: click Sign in to Option Harvest (top right).'};
+const macView=h=>h==='today'||h==='bot'||h==='positions'||h==='ohwatch';
+async function macInit(){
+  MAC.desk=await window.claude?.use?.('desktop');
+  if(!MAC.desk?.permissions){MAC.state=MAC.desk?.install?'install':'none';return}
+  for(let i=0;i<5;i++){try{MAC.state=await MAC.desk.permissions.state('full-access')}catch(e){MAC.state='unavailable'}if(MAC.state!=='unavailable')break;await new Promise(r=>setTimeout(r,2000))}
+  if(MAC.state==='granted')await macReady();
+}
+async function macAllow(){
+  if(MAC.asking)return;MAC.asking=true;MAC.msg.allow='Asking… look for the Allow box from Claude.';render();
+  let st='',err='';
+  for(let i=0;i<4;i++){
+    try{const r=await MAC.desk.permissions.request(['full-access']);st=r&&r['full-access'];err=''}catch(e){err=e.message||String(e);st=''}
+    if(st==='granted'||st==='denied')break;
+    if(st==='prompt'&&!err)break;
+    if(i===3)break;
+    MAC.msg.allow='The app is still loading this version. Trying again ('+(i+2)+' of 4)…';render();
+    await new Promise(r=>setTimeout(r,2500));
+  }
+  MAC.asking=false;
+  if(st==='granted'){MAC.state='granted';MAC.msg.allow='';await macReady()}
+  else if(st==='denied'){MAC.state='denied';MAC.msg.allow=''}
+  else if(st==='prompt')MAC.msg.allow='The Allow box was closed without an answer. Click Allow access again and choose Allow.';
+  else MAC.msg.allow='Claude didn’t let this window ask'+(err?' ('+err+')':st?' (it says “'+st+'”)':'')+'. Quit Harvest Desk with ⌘Q, open it again, wait a few seconds, then click Allow access. If it still fails: Harvest Desk menu (top left) → Permissions, and turn on full access.';
+  render();
+}
+async function macReady(){
+  const sb=document.getElementById('scanBtn');if(sb){sb.title='Runs your WITI bot on this iMac (nothing posts to Discord)'}
+  try{MAC.home=(await MAC.desk.os.homedir()).replace(/\/$/,'')}catch(e){MAC.state='unavailable';MAC.msg.top=e.message;return}
+  await botLoad();
+  ohwAuto();wakeSetup();reqListen();
+  if(!MAC.dayTimer){MAC.dayTimer=setInterval(()=>{ohwAuto();if(!MAC.busy.scan)botLoad().then(()=>{if(location.hash==='#bot')render()})},15*60e3);addEventListener('focus',ohwAuto)}
+}
+// Runs a briefing or positions refresh asked for from the phone (read-only; never trades, never posts)
+async function reqListen(){if(MAC.reqSub)return;let db=null;try{db=await window.claude?.use?.('db')}catch(e){}if(!db)return;
+  MAC.reqSub=db.doc('brief/request').onSnapshot(g=>{const q=snapData(g);if(q&&q.status==='asked')reqRun(db,q)},()=>{MAC.reqSub=null;setTimeout(reqListen,60e3)})}
+async function reqRun(db,q){
+  if(!q.id||store.get('reqDone')===q.id||MAC.reqBusy)return;if(Date.now()-Date.parse(q.askedAt)>15*60e3)return;
+  MAC.reqBusy=true;store.set('reqDone',q.id);
+  for(let i=0;i<120&&(MAC.busy.brief||MAC.busy.pos||MAC.busy.ohw||MAC.busy.scan);i++)await new Promise(r=>setTimeout(r,3000));
+  const ref=db.doc('brief/request');try{await ref.set({...q,status:'running',startedAt:new Date().toISOString()})}catch(e){}
+  let m='',ok=false;
+  if(q.kind==='bot'){await botScan();m=MAC.msg.scan||'';ok=m.startsWith('Scan finished');m=m.replace(/^Scan finished\. Nothing was posted to Discord\.\s*/,'')}
+  else if(q.kind==='ohw'){await ohwRead();m=MAC.msg.ohw||'';ok=m.startsWith('Read ')}
+  else{const pos=q.kind==='positions'&&MAC.brief;await briefRun(pos?'positions,etrade':'');m=MAC.msg[pos?'pos':'brief']||'';ok=m.startsWith('Updated');m=m.replace(/^Updated\.\s*/,'')}
+  try{await ref.set({...q,status:ok?'done':'error',doneAt:new Date().toISOString(),note:ok?m:'',error:ok?'':'Your iMac couldn’t run it: '+m.replace(/^(Didn’t work|Scan stopped):\s*/,'')})}catch(e){}
+  MAC.reqBusy=false}
+// Opens Harvest Desk at 6:45 AM on weekdays (macOS launch agent), set up once; Today has the switch
+async function wakeSetup(force){
+  const want=store.get('wakeOn');if(!force&&(want===false||store.get('wakeDone')))return;
+  const on=force?force==='on':true;
+  const r=await macRun('/bin/bash',['-c',document.getElementById('wake-sh').textContent,'wake',on?'on':'off']);
+  const o=(r.out||'').trim();
+  if(o.startsWith('ON')){store.set('wakeOn',true);store.set('wakeDone',true);MAC.msg.wake='Harvest Desk opens by itself at 6:45 AM, Monday to Friday.'}
+  else if(o.startsWith('OFF')){store.set('wakeOn',false);store.set('wakeDone',true);MAC.msg.wake='Harvest Desk no longer opens by itself.'}
+  else MAC.msg.wake=o==='NOAPP'?'Couldn’t find the Harvest Desk app on this iMac to open it at 6:45 AM.':'Couldn’t set up the 6:45 AM opening: '+(o||lastErr(r));
+  render()}
+// Once a day, when the Mac app opens: read the OH watchlist and send it to the morning scan, no button needed
+// Once a day, when the Mac app opens: run the briefing (saved for the phone), then read and send the OH watchlist.
+// One after the other, since both use Jarvis's Option Harvest browser. Read-only; nothing posts to Discord.
+function ohwAuto(){
+  const day=new Date().toDateString(),doBrief=store.get('briefAutoDay')!==day,doOhw=store.get('ohwAutoDay')!==day;
+  if(!doBrief&&!doOhw)return;
+  setTimeout(async()=>{
+    if(doBrief&&!MAC.busy.brief&&!MAC.busy.pos){store.set('briefAutoDay',day);await briefRun('')}
+    if(doOhw&&!MAC.busy.ohw){store.set('ohwAutoDay',day);await ohwRead()}},4000)}
+function macRun(prog,args,{cwd,input,onLine}={}){
+  return new Promise(res=>{let out='',err='';
+    const p=MAC.desk.childProcess.spawn(prog,args,{cwd});
+    p.stdout.on('data',d=>{out+=d;onLine&&onLine(d)});p.stderr.on('data',d=>{err+=d;onLine&&onLine(d)});
+    p.on('error',e=>res({code:-1,out,err:err+e.message}));p.on('close',code=>res({code,out,err}));
+    if(input!=null)p.stdin.write(input).then(()=>p.stdin.end()).catch(()=>{});else p.stdin.end().catch(()=>{});
+  })}
+const lastErr=r=>(r.err||'').trim().split('\n').filter(l=>/[A-Za-z0-9]/.test(l)).slice(-1)[0]||('exit code '+r.code);
+function macGate(){
+  if(MAC.state==='granted')return '';
+  const box=(t,b='')=>`<section class="sec mac"><h2>${t}</h2>${b}</section>`;
+  if(MAC.state==='install'||MAC.state==='none')return box('Open this in the Harvest Desk app on your iMac','<p class="note">Briefing, the WITI Bot and Positions run Jarvis and your WITI bot on your iMac, the way the Harvest app did. Install Harvest Desk from the Claude desktop app on your iMac (the <b>Install as app</b> button at the top), then open it there.</p><p class="fine">Trade Finder and WITI Zones work everywhere, from the morning cloud scan.</p>');
+  if(MAC.state==='checking')return box('Checking your Mac tools…');
+  if(MAC.state==='denied')return box('Access to your Mac tools is off','<p class="note">Turn it back on to run Jarvis and the WITI bot from here.</p><button class="b blue" type="button" data-mac="manage">Open app permissions</button>');
+  if(MAC.state==='unavailable')return box('Your Mac tools aren’t available here','<p class="note">This app can’t run programs in this window right now. Quit Harvest Desk and open it again; if it still says this, the Claude desktop app may need an update.</p>'+(MAC.msg.top?`<p class="fine">${esc(MAC.msg.top)}</p>`:''));
+  return box('Connect to Jarvis and your WITI bot',`<p class="note">To show your briefing, positions and the WITI bot’s scan, Harvest Desk runs <b>~/jarvis</b> and <b>~/witi-bot</b> on this iMac and reads their files, read-only, as the Harvest app did. It never places trades. You’ll be asked to allow this once after each app update.</p><div class="row" style="align-items:center;gap:12px;justify-content:flex-start"><button class="b" type="button" data-mac="allow"${MAC.asking?' disabled':''}>${MAC.asking?'Asking…':'Allow access'}</button><button class="b ghost" type="button" data-mac="manage">Open app permissions</button></div>`+(MAC.msg.allow?`<p class="note" style="margin-top:12px;color:var(--amber)">${esc(MAC.msg.allow)}</p>`:''));
+}
+
+// ---------- CSV / config
+function csv(text){const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===','){row.push(f);f=''}else if(c==='\n'){row.push(f);rows.push(row);row=[];f=''}else if(c!=='\r')f+=c}
+  if(f||row.length){row.push(f);rows.push(row)}
+  const [h,...rest]=rows;return h?rest.filter(r=>r.length>1).map(r=>Object.fromEntries(h.map((k,i)=>[k.trim(),r[i]??'']))):[]}
+function tomlSection(text,name){const out={};let on=false;
+  for(const raw of text.split('\n')){const l=raw.replace(/#.*/,'').trim();if(!l)continue;
+    if(l.startsWith('[')){on=l==='['+name+']';continue}
+    const m=on&&l.match(/^(\w+)\s*=\s*([-\d.]+)$/);if(m)out[m[1]]=Number(m[2])}
+  return out}
+const num=x=>{const v=parseFloat(x);return isNaN(v)?0:v};
+
+// ---------- WITI bot
+const BOT_RULES={harvest_floor:.16,note_floor_short:.8,note_floor_long:.25,note_long_dte:180,warn_natural_share:.85};
+const ZORDER={bounced:0,testing:1,near:2},ZCOL={bounced:'#3FB950',testing:'#E3A13B',near:'#6CB6FF'};
+async function botLoad(){
+  const fs=MAC.desk.fs,dir=P.witi()+'/logs';
+  try{const cfg=await fs.readFile(P.witi()+'/config.toml','utf8');MAC.rules={...BOT_RULES,...tomlSection(cfg,'rules')};const sc=tomlSection(cfg,'scan');MAC.window=[sc.dte_min||45,sc.dte_max||53]}catch(e){MAC.rules={...BOT_RULES}}
+  try{const files=(await fs.readdir(dir)).map(e=>e.name).filter(n=>/^zones_.*\.csv$/.test(n)).sort();
+    if(!files.length){MAC.bot={when:null,zones:[],setups:[]};return}
+    const zf=files[files.length-1],sf=zf.replace('zones_','setups_');
+    const zones=csv(await fs.readFile(dir+'/'+zf,'utf8'));
+    let setups=[];try{setups=csv(await fs.readFile(dir+'/'+sf,'utf8'))}catch(e){}
+    const m=zf.match(/zones_(\d{4})-(\d\d)-(\d\d)_(\d\d)(\d\d)/);
+    MAC.bot={when:m?new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5]):null,zones,setups};
+  }catch(e){MAC.bot={error:e.message.startsWith('ENOENT')?'No ~/witi-bot/logs folder on this Mac.':e.message,zones:[],setups:[]}}
+  botSave()
+}
+// The latest WITI bot scan is kept in the page's private database so the phone can show it (read-only)
+const BOT_ZF=['symbol','status','price','zone_bottom','zone_top'],BOT_SF=['symbol','kind','strikes','expiry','dte','credit_natural','credit_mid','cost_basis','annual','passes','warnings'];
+const pickF=(o,f)=>Object.fromEntries(f.map(k=>[k,String(o[k]??'')]));
+async function botSave(){try{const B=MAC.bot;if(!B||B.error)return;
+  const doc={when:B.when?B.when.toISOString():'',zones:B.zones.map(z=>pickF(z,BOT_ZF)),setups:B.setups.map(r=>pickF(r,BOT_SF)),rules:MAC.rules||BOT_RULES,window:MAC.window};
+  const key=JSON.stringify(doc);if(MAC.botSaved===key)return;
+  const db=await window.claude?.use?.('db');if(!db)return;await db.doc('brief/bot').set({...doc,at:new Date().toISOString()});MAC.botSaved=key}catch(e){}}
+function botTake(d){if(!d||!Array.isArray(d.zones))return false;MAC.bot={when:d.when?new Date(d.when):null,zones:d.zones,setups:d.setups||[],remote:true};
+  MAC.rules={...BOT_RULES,...(d.rules||{})};if(Array.isArray(d.window))MAC.window=d.window;return true}
+const passed=r=>String(r.passes).toLowerCase()==='true';
+const atZone=z=>z.status in ZORDER;
+const floorFor=r=>{const R=MAC.rules;return /note/i.test(r.kind)?(num(r.dte)>=R.note_long_dte?R.note_floor_long:R.note_floor_short):R.harvest_floor};
+const cushion=r=>{const f=floorFor(r);return f?num(r.annual)/f:0};
+const fillShare=r=>{const m=num(r.credit_mid);return m?num(r.credit_natural)/m:0};
+const warns=r=>(r.warnings||'').split('|').map(w=>w.trim()).filter(Boolean);
+const cleanFill=r=>fillShare(r)>=MAC.rules.warn_natural_share&&!warns(r).some(w=>/^wide bid\/ask/i.test(w));
+const stars=r=>passed(r)?1+(cushion(r)>=1.5)+cleanFill(r):0;
+const zDistBot=z=>{const p=num(z.price),t=num(z.zone_top);return p&&z.zone_top?(p-t)/p*100:null};
+const pct=x=>(num(x)*100).toFixed(0)+'%';
+const whenTxt=d=>{if(!d)return 'time unknown';const age=Math.round((new Date(today0()).getTime()-new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime())/864e5);
+  return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})+', '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+' ('+(age===0?'today':age===1?'yesterday':age+' days ago')+')'};
+const today0=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate())};
+const serious=w=>w.startsWith('❌')||/^(credit gap|wide bid\/ask)/i.test(w);
+
+function botView(){
+  const gate=macGate(),ph=phoneMode();const head=`<div class="top"><div><h1>WITI Bot</h1><p class="sub">Your OH WITI Bot’s latest scan from ${ph?'your':'this'} iMac: Great Harvest, Double Harvest and Structured Note setups, strongest first.</p></div></div>`;
+  if(gate&&!ph)return head+gate;
+  const B=MAC.bot;if(!B)return head+(ph?phoneTabBar('bot','Scan now','No WITI bot scan from your iMac yet.')+'<section class="sec"><p class="note">Your iMac shares its latest WITI bot scan here when Harvest Desk is open on it. Tap <b>Scan now</b> to run a new one there.</p></section>':'<section class="sec"><p class="note">Reading the WITI bot’s scan…</p></section>');
+  const zoneOf=Object.fromEntries(B.zones.map(z=>[z.symbol,z]));
+  let setups=[...B.setups],zones=[...B.zones];
+  if(MAC.onlyPass)setups=setups.filter(passed);
+  if(MAC.onlyZone)zones=zones.filter(atZone);
+  if(MAC.ticker)setups=setups.filter(r=>r.symbol===MAC.ticker);
+  setups.sort((a,b)=>stars(b)-stars(a)||num(b.annual)-num(a.annual));
+  zones.sort((a,b)=>(ZORDER[a.status]??9)-(ZORDER[b.status]??9)||String(a.symbol).localeCompare(b.symbol));
+  const strong=setups.filter(r=>stars(r)===3).length;
+  let empty='';if(!B.setups.length){empty=!B.zones.some(atZone)?'No setups: no tickers were at or near a WITI zone in this scan.':`No setups in this scan. Most likely no option expiration falls in your ${MAC.window[0]}–${MAC.window[1]} DTE window today.`}
+  const sel=MAC.pick!=null?setups.find(r=>r.symbol+'|'+r.kind+'|'+r.strikes===MAC.pick):null;
+  const busy=MAC.busy.scan;
+  return head+(ph?phoneTabBar('bot','Scan now','Last scan on your iMac: '+esc(whenTxt(B.when))+'. Nothing posts to Discord.')+'<div class="bar"><span class="key">':`<div class="bar">
+    <button class="b" type="button" data-mac="scan" ${busy?'disabled':''}>${busy?'Scanning…':'Scan now'}</button>
+    <button class="b ghost" type="button" data-mac="reload">Reload</button>
+    <span class="fine">${B.error?esc(B.error):'Last scan: '+esc(whenTxt(B.when))}</span>
+    <span class="key">`)+`<label class="tg"><input type="checkbox" data-mac="onlyPass" ${MAC.onlyPass?'checked':''}> Only setups that passed</label><label class="tg"><input type="checkbox" data-mac="onlyZone" ${MAC.onlyZone?'checked':''}> Only tickers at or near a zone</label></span></div>
+  ${MAC.msg.scan||busy?`<p class="fine" role="status">${esc(MAC.msg.scan||'Scanning your watchlist… this can take a few minutes.')}</p>`:''}
+  ${MAC.botLog.length?`<details class="log"><summary>Scan details</summary><pre>${esc(MAC.botLog.slice(-200).join('\n'))}</pre></details>`:''}
+  <div>
+    <div class="row" style="align-items:center;margin-bottom:10px"><b>${empty&&!MAC.ticker?esc(empty):`${MAC.ticker?esc(MAC.ticker)+' setups':'Setups'}: ${setups.length}${strong?' · ★★★ '+strong:''}`}</b>${MAC.ticker?'<button class="f" type="button" data-mac="all">Show all tickers</button>':''}</div>
+    <div class="scroll zt"><table class="stack bt"><thead><tr><th>Strength</th><th>Ticker</th><th>Zone</th><th>Trade</th><th>Strikes</th><th>Expiry</th><th class="n">Credit</th><th class="n">Fill</th><th class="n">Cost basis</th><th class="n">Per year</th><th class="n">vs. floor</th><th>Notes</th></tr></thead><tbody>
+    ${setups.map(r=>{const st=stars(r),ok=passed(r),f=fillShare(r),c=cushion(r),w=warns(r),s=(zoneOf[r.symbol]||{}).status||'',id=r.symbol+'|'+r.kind+'|'+r.strikes;
+      const notes=w.length?(w.some(serious)?`<span style="color:var(--amber)">⚠ ${w.length}</span>`:`<span style="color:var(--mute)">ⓘ ${w.length}</span>`):'<span style="color:var(--green)">✓ clean</span>';
+      const exp=r.expiry?new Date(r.expiry+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'';
+      return `<tr class="${st===3?'s3':''}${ok?'':' dim'}${id===MAC.pick?' on':''}" data-pick="${esc(id)}" tabindex="0"><td style="color:#E3B341;font-weight:700">${st?'★'.repeat(st):'—'}</td><td><b>${esc(r.symbol)}</b></td><td style="color:${ZCOL[s]||'var(--mute)'}">${esc(s||'—')}</td><td>${esc(r.kind)}</td><td>${esc(r.strikes)}</td><td>${esc(exp)} · ${esc(r.dte)}d</td>
+      <td class="n">${esc(r.credit_natural)} – ${esc(r.credit_mid)}</td><td class="n" style="color:${f<MAC.rules.warn_natural_share?'var(--red)':'inherit'}">${(f*100).toFixed(0)}%</td><td class="n">${esc(r.cost_basis||'—')}</td>
+      <td class="n"><b class="py" style="${ok&&c>=1.5?`background:rgba(63,185,80,${Math.min(.55,.15+.1*c)})`:''}">${pct(r.annual)}</b></td><td class="n">${c.toFixed(1)}×</td><td data-v="${w.length}">${notes}</td></tr>`+(id===MAC.pick?`<tr class="det"><td colspan="12">${botDetail(r,zoneOf[r.symbol])}</td></tr>`:'')}).join('')||`<tr><td colspan="12" class="empty">${esc(empty||'No setups match these filters.')}</td></tr>`}
+    </tbody></table></div></div>
+    <section class="sec zsec"><div class="row" style="align-items:baseline;margin-bottom:12px"><h2 style="margin:0">WITI zones · ${zones.length}</h2><span class="fine">Click a ticker to see only its setups${MAC.ticker?' · click it again for all':''}.</span></div>
+      <div class="ztiles">${zones.map(z=>{const d=zDistBot(z);return `<button type="button" class="ztile${z.symbol===MAC.ticker?' on':''}" data-ztk="${esc(z.symbol)}"><span class="zt1"><b>${esc(z.symbol)}</b><span style="color:${ZCOL[z.status]||'var(--mute)'}">${esc(z.status)}</span></span><span class="zt2">$${esc(z.price)} · ${d==null?'no zone':d<0?'inside the zone':d.toFixed(1)+'% above'}</span><span class="zt3">${z.zone_top?'Zone $'+esc(z.zone_bottom)+'–$'+esc(z.zone_top):''}</span></button>`}).join('')||'<p class="fine">No tickers at or near a zone.</p>'}</div></section>
+  <p class="fine">★ passed your rules · ★★ plus one · ★★★ both: per year at least 1.5× your floor, and a clean fill (natural at least ${(MAC.rules.warn_natural_share*100).toFixed(0)}% of mid, no wide bid/ask). The bot finds zones; you verify them on the weekly chart.</p>`}
+
+function botDetail(r,z){
+  if(!r)return '';
+  const st=stars(r),c=cushion(r),f=fillShare(r),fl=floorFor(r);
+  const zl=z&&z.zone_top?`<p><b style="color:${ZCOL[z.status]||'var(--mute)'}">${esc(z.status)}</b> · price $${esc(z.price)} · zone $${esc(z.zone_bottom)}–$${esc(z.zone_top)} · ${zDistBot(z)<0?'inside the zone':zDistBot(z).toFixed(1)+'% above the zone'}</p>`:'';
+  const exp=r.expiry?new Date(r.expiry+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'}):'';
+  const rows=[['Strikes',`<b>${esc(r.strikes)}</b>`],['Expiry',`${esc(exp)} · ${esc(r.dte)} days`],['Credit',`natural <b>$${esc(r.credit_natural)}</b> · mid <b>$${esc(r.credit_mid)}</b>`],
+    ['Fill',`<b style="color:${f<MAC.rules.warn_natural_share?'var(--red)':'var(--green)'}">${(f*100).toFixed(0)}%</b> of mid`],['Cost basis',r.cost_basis?'$'+esc(r.cost_basis):'—'],['Per year',`<b>${pct(r.annual)}</b> · ${c.toFixed(1)}× your ${(fl*100).toFixed(0)}% floor`]];
+  const checks=passed(r)?[[true,'Passed your rules'],[c>=1.5,`Per year at least 1.5× your floor (${c.toFixed(1)}×)`],[cleanFill(r),`Clean fill: natural ≥ ${(MAC.rules.warn_natural_share*100).toFixed(0)}% of mid, no wide bid/ask`]]:[[false,'Didn’t pass your rules']];
+  const w=warns(r);
+  return `<div class="detg"><div><div class="gt" style="font-size:18px;font-weight:700">${esc(r.symbol)} · ${esc(r.kind)} <span style="color:#E3B341">${'★'.repeat(st)}<span style="opacity:.25">${'★'.repeat(3-st)}</span></span></div>${zl}
+  <table class="kv">${rows.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table></div>
+  <div><h3 class="zh">Strength</h3><ul class="rules">${checks.map(([ok,t])=>{const k=ck(ok?'ok':'fail');return `<li><span style="color:${k.fg};font-weight:700;width:16px;flex:none">${k.mark}</span><span>${esc(t)}</span></li>`}).join('')}</ul></div>
+  <div><h3 class="zh">Notes</h3>${w.length?`<ul class="rules">${w.map(x=>`<li><span style="flex:none;width:16px;color:${x.startsWith('❌')?'var(--red)':serious(x)?'var(--amber)':'var(--mute)'}">${x.startsWith('❌')?'✕':serious(x)?'!':'i'}</span><span>${esc(x.replace(/^❌\s*/,''))}</span></li>`).join('')}</ul>`:'<p style="color:var(--green);margin:0">✓ No warnings.</p>'}
+  ${(()=>{const tc=trades.find(x=>String(x.t).toUpperCase()===String(r.symbol).toUpperCase());return tc?`<a class="b blue" style="margin-top:14px" href="#${anchor(tc)}">Open ${esc(r.symbol)} trade card →</a><p class="fine" style="margin-top:6px">From the morning cloud scan${tc.s&&tc.s!=='Not priced'?': '+esc(tc.s)+(tc.put!=null?' · '+esc(legsShort(tc)):''):', not priced yet'}. Its strikes can differ from the bot’s.</p>`:`<p class="fine" style="margin-top:14px">No trade card for ${esc(r.symbol)} in the morning cloud scan.</p>`})()}
+  <p class="fine" style="margin-top:10px"><a href="#${zKey(r.symbol)}">WITI zone for ${esc(r.symbol)} →</a></p></div></div>`}
+
+async function botScan(){
+  MAC.busy.scan=true;MAC.msg.scan='';MAC.botLog=[];let noExp=0;render();
+  const r=await macRun(P.witi()+'/.venv/bin/python',['-m','witi_bot.run','--dry-run'],{cwd:P.witi(),onLine:t=>{
+    for(const line of String(t).split('\n')){if(line.includes('no expirations between'))noExp++;
+      const s=line.trimEnd();if(s&&(/^(Pulling|Waiting|Network|Scan)/.test(s)||(/^  [A-Z]/.test(s)&&s.includes(':')))){MAC.botLog.push(s.trim());MAC.msg.scan='Scanning… '+s.trim();if(location.hash==='#bot'){const el=document.querySelector('[role=status]');if(el)el.textContent=MAC.msg.scan}}}}});
+  MAC.busy.scan=false;MAC.msg.scan=(r.code===0?'Scan finished. Nothing was posted to Discord.':'Scan stopped: '+lastErr(r))+(noExp?` ${noExp} ticker(s) had no option expiration between ${MAC.window[0]} and ${MAC.window[1]} DTE today.`:'');
+  await botLoad();render()}
+
+// ---------- Jarvis: briefing and positions
+async function jarvis(action,extra=[],input){
+  return macRun(P.jarvis()+'/.venv/bin/python',[P.bridge(),action,'--jarvis-dir',P.jarvis(),...extra],{cwd:P.jarvis(),input})}
+async function briefRun(only){
+  const k=only?'pos':'brief';MAC.busy[k]=true;MAC.msg[k]='Jarvis is putting it together… usually under a minute.';render();
+  const r=await jarvis('brief',only?['--only',only]:[]);MAC.busy[k]=false;
+  try{if(r.code!==0)throw new Error(lastErr(r));const d=JSON.parse(r.out);
+    if(only&&MAC.brief){const keep=MAC.brief.sections.filter(s=>!['positions','etrade'].includes(s.key));MAC.brief={...MAC.brief,sections:[...keep,...d.sections]}}else MAC.brief=d;
+    MAC.brief.at=new Date();briefSave();const bad=d.sections.filter(s=>s.error).length;MAC.msg[k]='Updated.'+(bad?` Couldn’t get ${bad} part(s).`:'');MAC.attnPick=0;
+  }catch(e){MAC.msg[k]='Didn’t work: '+e.message}
+  render()}
+// The last briefing is kept in the page's private database so the phone can show it (read-only)
+async function briefSave(){try{const db=await window.claude?.use?.('db');if(!db)return;const B=MAC.brief;
+  await db.doc('brief/latest').set({header:B.header||'',spoken:String(B.spoken||''),sections:(B.sections||[]).map(x=>({key:x.key||'',title:x.title||'',text:x.text||'',error:x.error||''})),at:B.at.toISOString()})}catch(e){}}
+const snapData=g=>g&&(g.data?(typeof g.data==='function'?g.data():g.data):g);
+function briefTake(d){if(!d||!Array.isArray(d.sections))return false;MAC.brief={header:String(d.header||''),spoken:String(d.spoken||''),sections:d.sections,at:new Date(d.at),remote:true};return true}
+async function briefLoad(){try{const db=await window.claude?.use?.('db');if(!db)return;briefTake(snapData(await db.doc('brief/latest').get()));render();
+  // live: a new briefing from the iMac, and the status of a run asked from here
+  try{botTake(snapData(await db.doc('brief/bot').get()))}catch(e){}
+  if(!MAC.phoneSubs){MAC.phoneSubs=true;
+    db.doc('brief/latest').onSnapshot(g=>{if(briefTake(snapData(g)))render()},()=>{});
+    db.doc('brief/request').onSnapshot(g=>{MAC.req=snapData(g)||null;render()},()=>{});
+    db.doc('pos/cloud').onSnapshot(g=>{MAC.cloud=snapData(g)||null;render()},()=>{});
+    db.doc('brief/bot').onSnapshot(g=>{if(botTake(snapData(g)))render()},()=>{});
+    db.doc('ohw/latest').onSnapshot(g=>{const d=snapData(g);if(d&&Array.isArray(d.tickers)){MAC.ohwRemote={tickers:d.tickers,when:Date.parse(d.sentAt)||0,info:d.info||{}};render()}},()=>{});
+    setInterval(()=>{if(MAC.req&&MAC.req.status!=='done'&&MAC.req.status!=='error')render()},20e3)}}catch(e){}}
+async function phoneAsk(kind){try{const db=await window.claude?.use?.('db');if(!db)throw new Error('not available here');
+  MAC.req={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind,askedAt:new Date().toISOString(),status:'asked'};render();
+  await db.doc('brief/request').set(MAC.req)}catch(e){MAC.req={status:'error',error:'Couldn’t reach your iMac: '+(e.message||e)};render()}}
+// ---------- positions from the cloud (tastytrade + E*TRADE), read-only; works with the iMac off
+const CLOUD_TRIGGER=DESK.cloudTrigger;
+const phoneMode=()=>MAC.state==='none'||MAC.state==='install';
+function posSecs(){
+  const b=(MAC.brief?.sections||[]).filter(s=>s.key==='positions'||s.key==='etrade'),bt=MAC.brief?.at?+MAC.brief.at:0;
+  const c=MAC.cloud&&Array.isArray(MAC.cloud.sections)?MAC.cloud.sections:[],ct=MAC.cloud?.at?Date.parse(MAC.cloud.at):0;
+  return ['positions','etrade'].map(k=>{const x=b.find(s=>s.key===k),y=c.find(s=>s.key===k);
+    if(x&&y)return ct>bt&&!(y.error&&!x.error)?{...y,_at:ct,_src:'the cloud'}:{...x,_at:bt,_src:'your iMac'};
+    return y?{...y,_at:ct,_src:'the cloud'}:x?{...x,_at:bt,_src:'your iMac'}:null}).filter(Boolean)}
+async function cloudAsk(kind,code){
+  let db=null,mcp=null;try{[db,mcp]=await Promise.all([window.claude?.use?.('db'),window.claude?.use?.('mcp')])}catch(e){}
+  if(!db||!mcp){MAC.cloudMsg='This window can’t reach the cloud. Open Harvest Desk in the Claude app or at claude.ai.';return render()}
+  const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);MAC.cloudAsk={id,kind,at:Date.now()};MAC.cloudMsg='';render();
+  try{await db.doc('pos/request').set({id,kind,code:code||'',askedAt:new Date().toISOString()});
+    await mcp.callTool('Claude Code Remote','fire_trigger',{trigger_id:CLOUD_TRIGGER})}
+  catch(e){MAC.cloudAsk=null;const c=e&&e.code;MAC.cloudMsg=c==='approval_required'||c==='consent_required'||c==='not_in_manifest'?'Tap the button again and choose Allow.':'Couldn’t ask the cloud: '+(e.message||e)}
+  render()}
+function cloudLine(){const q=MAC.cloudAsk,c=MAC.cloud;if(MAC.cloudMsg)return esc(MAC.cloudMsg);if(!q)return '';
+  const mine=c&&c.reqId===q.id,what=q.kind==='refresh'?'positions':'E*TRADE approval',min=(Date.now()-q.at)/60e3;
+  if(!mine||c.status==='running')return min>6?`The cloud hasn’t answered the ${what} request yet. It can take a few minutes; it shows here when it lands.`:`Getting your ${what} from the cloud… about 1–2 minutes.`;
+  if(c.status==='error')return esc(c.error||'The cloud couldn’t do it.');
+  if(c.status==='approve')return 'Open the E*TRADE link below, approve, then type the code E*TRADE shows.';
+  if(c.status==='done')return 'Updated from the cloud at '+new Date(c.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+'.';return ''}
+function cloudBar(secs){
+  const q=MAC.cloudAsk,c=MAC.cloud,busy=q&&!(c&&c.reqId===q.id&&c.status!=='running')&&(Date.now()-q.at)<10*60e3;
+  const url=c&&c.status==='approve'&&q&&c.reqId===q.id&&/^https:\/\/us\.etrade\.com\//.test(c.url||'')?c.url:'';
+  const etNeeds=secs.some(s=>s.key==='etrade'&&s.error)||!secs.some(s=>s.key==='etrade');
+  const when=secs.length?secs.map(s=>`${s.key==='etrade'?'E*TRADE':'tastytrade'} from ${s._src}, ${new Date(s._at).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit'})}`).join(' · '):'';
+  return `<div class="bar"><button class="b" type="button" data-cloud="refresh" ${busy?'disabled':''}>${busy&&q.kind!=='etrade_start'?'Refreshing…':'Refresh positions'}</button>
+    <button class="b ${etNeeds?'blue':'ghost'}" type="button" data-cloud="etstart" ${busy?'disabled':''}>Approve E*TRADE</button>
+    <label class="tg"><input type="checkbox" data-mac="onlyTodo" ${MAC.onlyTodo?'checked':''}> Only trades with to-dos</label></div>
+    <p class="fine" role="status">${cloudLine()}${when?' '+esc(when)+'.':''}${ETR?' Read-only: it can’t trade.':' Works anywhere, even with your iMac off. Read-only.'}</p>
+    ${url?`<div class="sec"><p><a class="b blue" href="${esc(url)}" target="_blank" rel="noopener">1. Open E*TRADE to approve</a></p>
+      <p><label>2. Code E*TRADE shows <input id="etcode" class="zq" value="${esc(MAC.etcode||'')}" inputmode="text" autocomplete="one-time-code" maxlength="12" style="max-width:10em"></label> <button class="b" type="button" data-cloud="etsend">Send code</button></p>
+      <p class="fine">The code works once and only today. Harvest Desk only reads your E*TRADE accounts; it can’t trade.</p></div>`:''}`}
+function reqLine(){const q=MAC.req;if(!q||!q.status)return '';const t=x=>x?new Date(x).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'';
+  const age=q.askedAt?(Date.now()-Date.parse(q.askedAt))/60e3:0,what={positions:'positions',bot:'WITI bot scan',ohw:'OH watchlist read'}[q.kind]||'briefing';
+  if(q.status==='asked')return age>3?`Your iMac hasn’t picked up the ${what} request from ${t(q.askedAt)}. It may be asleep, Harvest Desk may be closed, or it’s waiting for Allow after an update.`:`Asked your iMac at ${t(q.askedAt)}. Waiting for it to start…`;
+  if(q.status==='running')return `Your iMac is running the ${what} (started ${t(q.startedAt)}). ${q.kind==='bot'?'This can take a few minutes.':'Usually about a minute.'}`;
+  if(q.status==='error')return esc(q.error||'Your iMac couldn’t run it.');
+  if(q.status==='done')return age<60?`Updated by your iMac at ${t(q.doneAt)}.${q.note?' '+esc(q.note):''}`:'';return ''}
+const fromMac=()=>MAC.brief?.remote&&(MAC.state==='none'||MAC.state==='install');
+function phoneSpeak(){
+  const ss=window.speechSynthesis;if(!ss){MAC.msg.phone='This phone’s browser can’t read aloud.';return render()}
+  if(ss.speaking){ss.cancel();MAC.speaking=false;return render()}
+  const B=MAC.brief;const txt=(B.spoken||[stripMd(B.header.split('\n')[0]),...B.sections.map(x=>stripMd(x.title.replace(/^\S+\s/,''))+'. '+(x.error?stripMd(x.error):stripMd((x.text||'').replace(/^[→•]\s*/gm,'')).replace(/\n+/g,'. ')))].join('. '));
+  const clean=txt.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').replace(/\.\s*\./g,'.');
+  const parts=clean.match(/[^.!?]+[.!?]*/g)||[clean];MAC.speaking=true;render();
+  parts.forEach((t,i)=>{const u=new SpeechSynthesisUtterance(t.trim());u.lang='en-US';if(i===parts.length-1)u.onend=u.onerror=()=>{MAC.speaking=false;render()};ss.speak(u)})}
+const reqBusy=k=>MAC.req&&MAC.req.kind===k&&(MAC.req.status==='asked'||MAC.req.status==='running')&&(Date.now()-Date.parse(MAC.req.askedAt||0))<(k==='bot'?20:10)*60e3;
+const phoneTabBar=(k,label,info)=>{const busy=reqBusy(k),other=!busy&&['brief','positions','bot','ohw'].some(x=>x!==k&&reqBusy(x)),rl=MAC.req&&(MAC.req.kind===k||other)?reqLine()+(other?' This button works again once that’s done.':''):'';
+  return `<div class="bar"><button class="b" type="button" data-phone="${k}" ${busy||other?'disabled':''}>${busy?'Running on your iMac…':label}</button>
+  <span class="fine" role="status">${rl?rl+' ':''}${info} Your iMac runs it: it needs to be on with Harvest Desk open.</span></div>`};
+const remoteBar=what=>{const pos=what!=='Read-only copy',busy=MAC.req&&(MAC.req.status==='asked'||MAC.req.status==='running')&&(Date.now()-Date.parse(MAC.req.askedAt||0))<10*60e3,rl=reqLine();
+  return `<div class="bar"><button class="b" type="button" data-phone="${pos?'pos':'brief'}" ${busy?'disabled':''}>${busy?'Running on your iMac…':pos?'Refresh positions':'Run briefing'}</button>${pos?'':`<button class="b blue" type="button" data-phone="speak">${MAC.speaking?'Stop reading':'Read aloud'}</button>`}
+  <span class="fine" role="status">${rl?rl+' ':''}${pos?'Positions':'Briefing'} from your iMac, ${esc(MAC.brief.at.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}. Your iMac runs it: it needs to be on with Harvest Desk open.</span></div>`};
+async function briefSpeak(){MAC.busy.speak=true;MAC.msg.brief='Reading aloud…';render();const r=await jarvis('speak',[],MAC.brief.spoken||'');MAC.busy.speak=false;MAC.msg.brief=r.code===0?'Done.':'Voice didn’t work: '+lastErr(r);render()}
+async function briefPost(){MAC.confirmPost=false;MAC.busy.post=true;MAC.msg.brief='Posting to Discord…';render();const r=await jarvis('post',[],JSON.stringify(MAC.brief));MAC.busy.post=false;MAC.msg.brief=r.code===0?'Posted to #morning-briefing.':'Didn’t post: '+lastErr(r);render()}
+function signIn(flag){macRun('/usr/bin/osascript',['-e','on run argv','-e','tell application "Terminal"','-e','activate','-e','do script (quoted form of item 1 of argv) & " " & item 2 of argv','-e','end tell','-e','end run',P.jarvis()+'/jarvis.sh',flag]).then(r=>{if(r.code!==0){MAC.msg.brief='Couldn’t open Terminal: '+lastErr(r);render()}})}
+
+
+// ---------- OH Watchlist (Mac app): read with Jarvis's signed-in OH browser, read-only
+const OHW_SKIP=new Set(['PRICE','CHG','FIT','JUMP','UNDER','OH','RAM','DTE','ITM','OTM','ATM','IV','EPS','ETF','USD','PT','AM','PM','NEW','ALL','BUY','SELL','PUT','CALL','THE','AND','FOR','READ','WITI','CSP','CC','GH','DH','SN','YTD','N/A','NA','TBD','Q1','Q2','Q3','Q4']);
+function ohwTickers(d){
+  const fromLinks=[];
+  for(const [href,label] of d.links||[]){
+    const m=/\/(?:alpha-report|ticker|tickers|symbol|stocks?)\/([A-Za-z]{1,5}(?:\.[A-Za-z])?)(?:[/?#]|$)/.exec(href)||(/^[A-Z]{1,5}(?:\.[A-Z])?$/.test(label)?[0,label]:null);
+    if(m)fromLinks.push(m[1].toUpperCase());
+  }
+  const fromText=String(d.text||'').split('\n').map(x=>x.trim()).filter(x=>/^[A-Z]{1,5}(?:\.[A-Z])?$/.test(x));
+  const pick=(fromLinks.length?fromLinks:fromText).filter(x=>!OHW_SKIP.has(x));
+  return [...new Set(pick)];
+}
+// OH's own columns for each ticker: Sector, Price, Chg, Chg % (from the table rows, or the page text)
+function ohwInfo(d,tickers){
+  const set=new Set(tickers),info={},TK=/^[A-Z]{1,5}(?:\.[A-Z])?$/,NUM=/^[+\-−]?\$?\(?[\d,]*\.?\d+%?\)?%?$/;
+  const n=x=>{const neg=/^[-−]|\(/.test(x);const v=parseFloat(x.replace(/[^\d.]/g,''));return isNaN(v)?null:neg?-v:v};
+  const take=cells=>{cells=cells.map(c=>String(c||'').split('\n')[0].trim()).filter(Boolean);
+    const i=cells.findIndex(c=>TK.test(c)&&set.has(c));if(i<0)return;const t=cells[i];if(info[t])return;
+    const rest=cells.slice(i+1),nums=rest.filter(c=>NUM.test(c.replace(/\s/g,'')));
+    const sector=rest.find(c=>!NUM.test(c.replace(/\s/g,''))&&!TK.test(c))||'';
+    const pc=nums.find(c=>c.includes('%')),plain=nums.filter(c=>!c.includes('%'));
+    if(!nums.length&&!sector)return;
+    info[t]=[sector,plain[0]!=null?n(plain[0]):null,plain[1]!=null?n(plain[1]):null,pc!=null?n(pc):null]};
+  for(const r of d.rows||[])take(r);
+  if(Object.keys(info).length<tickers.length/2){
+    const lines=String(d.text||'').split('\n');
+    if(lines.some(l=>l.includes('\t')))for(const l of lines)take(l.split('\t'));
+    let cur=null;const flush=()=>{if(cur)take(cur);cur=null};
+    for(const l of lines.map(x=>x.trim()).filter(Boolean)){if(TK.test(l)&&set.has(l)){flush();cur=[l]}else if(cur&&cur.length<8)cur.push(l)}flush()}
+  return info}
+// Sends the tickers to the "save OH watchlist" task, which saves them in the repo for the morning scan.
+const OHW_TRIGGER=DESK.ohwTrigger;
+async function ohwSend(tickers,force,info){
+  const key=tickers.join(',');if(!force&&store.get('ohwSent2')===key)return 'Same list as last time, so not sent again (use Send to morning scan to resend).';
+  let mcp=null,db=null;try{[mcp,db]=await Promise.all([window.claude?.use?.('mcp'),window.claude?.use?.('db')])}catch(e){}
+  if(!mcp||!db)return 'Couldn’t send it to the morning scan from this window.';
+  // 1) store the list in the page's own database, 2) start the save task, which reads it from there
+  try{await db.doc('ohw/latest').set({tickers,sentAt:new Date().toISOString(),count:tickers.length,info:info||(MAC.ohw&&MAC.ohw.info)||{}})}
+  catch(e){return 'Couldn’t store the list for the morning scan'+(e&&e.message?': '+e.message:'')+'.'}
+  try{const res=await mcp.callTool('Claude Code Remote','fire_trigger',{trigger_id:OHW_TRIGGER});store.set('ohwSent2',key);store.set('ohwSentAt',Date.now());
+    let said='';try{const pl=res&&res.payload;said=typeof pl==='string'?pl:JSON.stringify(pl??res??'')}catch(e){}
+    return 'Sent '+tickers.length+' tickers to the morning scan: they’re saved within a few minutes and used from the next scan on.'+(said?' Claude Code accepted it.':'')}
+  catch(e){const c=e&&e.code;return c==='approval_required'||c==='not_in_manifest'||c==='consent_required'?'To add them to the morning scan, click Read OH watchlist again and choose Allow.':'Couldn’t send it to the morning scan'+(e&&e.message?': '+e.message:'')+'.'}}
+async function ohwRead(){
+  MAC.busy.ohw=true;MAC.msg.ohw='Opening your OH watchlist with Jarvis’s signed-in browser… about 15–40 seconds.';render();
+  const r=await macRun(P.jarvis()+'/.venv/bin/python',['-c',document.getElementById('ohw-py').textContent,P.jarvis()],{cwd:P.jarvis()});
+  MAC.busy.ohw=false;
+  try{
+    if(r.code!==0){const m=/OHW_ERROR (.*)/.exec(r.err||''),e=m?m[1]:lastErr(r);throw new Error(/SIGNED_OUT|SignedOut|signed out/i.test(e)?'You’re signed out of Option Harvest. Click “Sign in to Option Harvest” on Today, then try again.':e+(m?' (Full details: ~/jarvis/logs/oh_watchlist_error.txt)':''))}
+    const d=JSON.parse(r.out.trim().split('\n').pop());const tickers=ohwTickers(d);
+    MAC.ohw={when:Date.now(),tickers,chars:(d.text||'').length,info:ohwInfo(d,tickers)};store.set('ohw',MAC.ohw);
+    MAC.msg.ohw=tickers.length?`Read ${tickers.length} tickers. `+await ohwSend(tickers,!!Object.keys(MAC.ohw.info).length,MAC.ohw.info):'The page loaded but no tickers were recognized. The page text was saved to ~/jarvis/logs/oh_watchlist.txt: upload that file to Claude so the reader can be fixed.';
+  }catch(e){MAC.msg.ohw='Didn’t work: '+e.message}
+  render()}
+function ohwView(){
+  const head=`<div class="top"><div><h1>OH Watchlist</h1><p class="sub">${ETR?'Your Option Harvest Alpha Report watchlist, pasted from optionharvest.io, next to the morning cloud scan. The scan adds these tickers.':`Your Option Harvest Alpha Report watchlist, read with Jarvis’s signed-in browser on ${phoneMode()?'your':'this'} iMac (read-only), next to the morning cloud scan.`}</p></div></div>`;
+  const gate=macGate(),ph=phoneMode();if(gate&&!ph)return head+gate;
+  const saved0=(SCAN&&SCAN.ohWatch)||[];
+  const w=ph?(MAC.ohwRemote||(saved0.length?{tickers:saved0,when:0}:null)):(MAC.ohw||store.get('ohw'));
+  const bar=ETR?`<details class="sec" ${w?'':'open'}><summary><b>${w?'Update':'Add'} your OH watchlist</b></summary><p class="note">On optionharvest.io open Alpha Report → Watchlist, select the table and copy it, then paste it here. Only the tickers are kept.</p>
+      <textarea id="ohpaste" rows="5" style="width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px Inter,sans-serif" placeholder="Paste here…"></textarea>
+      <p><button class="b" type="button" data-ohpaste="1" ${MAC.busy.ohws?'disabled':''}>Save for the morning scan</button> <span class="fine" role="status">${esc(MAC.msg.ohw||'')}</span></p></details>
+      ${w&&w.when?`<p class="fine">Saved ${new Date(w.when).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}.</p>`:''}`
+    :ph?phoneTabBar('ohw','Read OH watchlist',w?(w.when?'Last read on your iMac '+new Date(w.when).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit'})+'.':'The list the morning scan uses.')+' Your iMac reads it once a day by itself.':'No OH watchlist from your iMac yet.'):`<div class="bar"><button class="b" type="button" data-mac="ohw" ${MAC.busy.ohw?'disabled':''}>${MAC.busy.ohw?'Reading…':'Read OH watchlist'}</button>${w&&w.tickers.length?`<button class="b ghost" type="button" data-mac="ohwsend" ${MAC.busy.ohws||MAC.busy.ohw?'disabled':''}>Send to morning scan</button>`:''}
+    <span class="fine" role="status">${esc(MAC.msg.ohw||(w?'Last read '+new Date(w.when).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit'}):''))}</span></div>`;
+  if((!w||!w.tickers.length)&&ETR)return head+bar;
+  if((!w||!w.tickers.length)&&ph)return head+bar+'<section class="sec"><p class="note">Tap <b>Read OH watchlist</b> to have your iMac read it with Jarvis’s signed-in browser.</p></section>';
+  if(!w||!w.tickers.length)return head+bar+'<section class="sec"><p class="note">Press <b>Read OH watchlist</b>. Jarvis opens optionharvest.io/members/alpha-report?tab=watchlist in its own signed-in browser, reads the page and closes it. It never clicks anything there.</p></section>';
+  const byT=Object.fromEntries(trades.map(x=>[String(x.t).toUpperCase(),x]));
+  const annV=c=>!c||!priced(c)?null:c.kind==='note'?Number(c.ret):c.credit/cb(c)*100*365/c.days;
+  const distV=c=>!c||c.zl==null?null:c.p>c.zh?(c.p-c.zh)/c.zh*100:c.p<c.zl?-(c.zl-c.p)/c.zl*100:0;
+  const inf=(w&&w.info)||{},oi=t=>inf[t]||[];
+  const val={t:x=>x.t,sec:x=>oi(x.t)[0]||null,chg:x=>oi(x.t)[2]??null,pct:x=>oi(x.t)[3]??null,p:x=>oi(x.t)[1]??(x.c?x.c.p:null),zone:x=>distV(x.c),s:x=>x.c?x.c.s:null,ann:x=>annV(x.c),win:x=>x.c&&x.c.win?parseFloat(x.c.win):null};
+  const so=store.get('ohwSort')||{k:'ann',d:-1},vf=val[so.k]||val.ann;
+  const rows=w.tickers.map(t=>({t,c:byT[t]})).sort((a,b)=>{const x=vf(a),y=vf(b);if(x==null&&y==null)return a.t.localeCompare(b.t);if(x==null)return 1;if(y==null)return -1;return (typeof x==='string'?x.localeCompare(y):x-y)*so.d});
+  const th=(k,l,n)=>`<th class="oh${n?' n':''}" aria-sort="${so.k===k?(so.d>0?'ascending':'descending'):'none'}"><button type="button" class="sortb" data-ohs="${k}">${l}<span aria-hidden="true">${so.k===k?(so.d>0?' ▲':' ▼'):' ↕'}</span></button></th>`;
+  const hasInf=Object.keys(inf).length>0;
+  const sg=v=>v==null?'':v>0?'var(--green)':v<0?'var(--red)':'var(--mute)';
+  const ohc=t=>{const [sec,pr,ch,pc]=oi(t);if(!hasInf)return `<td data-l="Price" class="n">${pr!=null?$(pr):'·'}</td>`;return `<td data-l="Sector" style="color:var(--mute)">${esc(sec||'—')}</td><td data-l="Price" class="n">${pr!=null?$(pr):'·'}</td><td data-l="Chg" class="n" style="color:${sg(ch)};font-weight:600">${ch==null?'—':(ch>0?'+':ch<0?'−':'')+Math.abs(ch).toFixed(2)}</td><td data-l="Chg %" class="n" style="color:${sg(pc)};font-weight:600">${pc==null?'—':(pc>0?'+':pc<0?'−':'')+Math.abs(pc).toFixed(2)+'%'}</td>`};
+  const F={q:'',sec:'',u50:false,mv:'all',...(store.get('ohwF')||{})},pxOf=x=>val.p(x);
+  const cnt=f=>rows.filter(f).length,secs=[...new Set(rows.map(x=>oi(x.t)[0]).filter(Boolean))].sort();
+  const byF=(x,skip)=>(skip==='q'||!F.q||x.t.startsWith(F.q.toUpperCase().trim()))&&(skip==='sec'||!F.sec||oi(x.t)[0]===F.sec)&&(skip==='u50'||!F.u50||(pxOf(x)!=null&&pxOf(x)<50))&&(skip==='mv'||F.mv==='all'||(F.mv==='win'?(oi(x.t)[3]??0)>0:(oi(x.t)[3]??0)<0));
+  const shown=rows.filter(x=>byF(x));
+  const pill=(k,v,label,n,on)=>`<button type="button" class="ohp" data-ohf="${k}" data-v="${v}" aria-pressed="${on}">${label} <i>${n}</i></button>`;
+  const fbar=`<div class="ohf"><input id="ohq" type="search" placeholder="Jump to a ticker…" value="${esc(F.q)}" aria-label="Jump to a ticker" autocomplete="off" autocapitalize="characters">
+    ${hasInf?`<select data-ohf="sec" aria-label="Sector"><option value="">All sectors (${cnt(x=>byF(x,'sec'))})</option>${secs.map(sc=>`<option value="${esc(sc)}"${F.sec===sc?' selected':''}>${esc(sc)} (${cnt(x=>byF(x,'sec')&&oi(x.t)[0]===sc)})</option>`).join('')}</select>
+    `:''}${pill('u50',F.u50?'0':'1','Under $50',cnt(x=>byF(x,'u50')&&pxOf(x)!=null&&pxOf(x)<50),F.u50)}
+    ${hasInf?`<span class="ohseg" role="group" aria-label="Today’s move">${pill('mv','all','All',cnt(x=>byF(x,'mv')),F.mv==='all')}${pill('mv','win','Today’s Winners',cnt(x=>byF(x,'mv')&&(oi(x.t)[3]??0)>0),F.mv==='win')}${pill('mv','lose','Today’s Losers',cnt(x=>byF(x,'mv')&&(oi(x.t)[3]??0)<0),F.mv==='lose')}</span>`:''}</div>`;
+  const inScan=rows.filter(x=>x.c).length,saved=(SCAN&&SCAN.ohWatch)||[];
+  const scanLine=saved.length?`The morning scan includes ${saved.length} OH watchlist tickers${w.tickers.some(t=>!saved.includes(t))?' (the newest read reaches it from the next scan)':''}.`:'The morning scan picks these up from the next scan after they’re saved.';
+  return head+bar+`<p class="fine">${w.tickers.length} on your OH watchlist · ${inScan} in the cloud scan’s results · ${w.tickers.length-inScan} with no setup (no valid WITI zone below the price, or not scanned yet).<br>${scanLine}</p>
+  ${fbar}<p class="fine" style="margin:-6px 0 10px">Showing ${shown.length} of ${rows.length}.</p>
+  <div class="scroll"><table class="nt" data-nosort><thead><tr>${th('t','Ticker')}${hasInf?th('sec','Sector'):''}${th('p','Price',1)}${hasInf?th('chg','Chg',1)+th('pct','Chg %',1):''}${th('zone','WITI zone')}${th('s','Best setup')}${th('ann','Annualized',1)}${th('win','Win',1)}<th></th></tr></thead><tbody>
+  ${shown.map(({t,c})=>{if(!c)return `<tr><td data-l="Ticker"><b>${esc(t)}</b></td>${ohc(t).replace('>·<','>—<')}<td data-l="Scan" colspan="4" style="color:var(--mute)">Not in the cloud scan’s results</td><td></td></tr>`;
+    const dist=c.p>c.zh?((c.p-c.zh)/c.zh*100).toFixed(1)+'% above':c.p<c.zl?((c.zl-c.p)/c.zl*100).toFixed(1)+'% below':'in the zone';
+    const ann=!priced(c)?'—':c.kind==='note'?c.ret+'%':(c.credit/cb(c)*100*365/c.days).toFixed(1)+'%';
+    return `<tr><td data-l="Ticker"><b>${esc(t)}</b></td>${ohc(t).replace('>·<','>'+$(c.p)+'<')}<td data-l="WITI zone">${$(c.zl)}–${$(c.zh)} · ${dist}</td><td data-l="Best setup">${esc(c.s)}</td><td data-l="Annualized" class="n">${ann}</td><td data-l="Win" class="n">${esc(c.win||'—')}</td><td><a href="#${anchor(c)}">Card →</a></td></tr>`}).join('')}
+  </tbody></table></div>
+  <p class="fine">${ETR?'Each save sends the tickers to the morning scan.':`Read-only: Jarvis${ph?' on your iMac':''} only opens and reads this one page. Each read sends`} the tickers to the morning scan, which adds them to the Alpha Report CSV list.</p>`}
+
+// ---------- sortable columns on every table: click a header to sort, again to reverse (remembered per table)
+const MON={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+function tsortVal(td){
+  if(!td)return null;if(td.dataset.v!=null&&td.dataset.v!=='')return +td.dataset.v;
+  const t=td.textContent.replace(/\s+/g,' ').trim();if(!t||/^[—–-]$/.test(t))return null;
+  if(/^in (the )?zone$/i.test(t))return 0;
+  if(/^★+$/.test(t))return t.length;
+  const dd=/·\s*(\d+)d\b/.exec(t);if(dd)return +dd[1];
+  const md=/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:,\s*(\d{4}))?/.exec(t);
+  if(md&&!/^[-+−]?\$?\d/.test(t)){const now=new Date();let y=md[3]?+md[3]:now.getFullYear();let d=new Date(y,MON[md[1].toLowerCase()],+md[2]);
+    if(!md[3]){const alt=new Date(y+1,d.getMonth(),d.getDate());if(Math.abs(alt-now)<Math.abs(d-now))d=alt}return d.getTime()/864e5}
+  const m=/^([-+−]?)\$?(\d[\d,]*(?:\.\d+)?)/.exec(t);if(m)return (m[1]==='-'||m[1]==='−'?-1:1)*parseFloat(m[2].replace(/,/g,''));
+  return t.toLowerCase()}
+function tsortNumeric(tb,col){for(const tr of tb.tBodies[0]?.rows||[]){if(tr.classList.contains('det'))continue;const v=tsortVal(tr.cells[col]);if(v!=null)return typeof v==='number'}return false}
+function tsortInit(){
+  const route=(location.hash.slice(1)||'finder').replace(/^(trade|zone)-.*/,'$1'),all=store.get('tsort')||{};
+  document.querySelectorAll('#app table:not(.kv):not([data-nosort])').forEach((tb,n)=>{
+    const key=route+':'+n;tb.dataset.tkey=key;const so=all[key];
+    [...(tb.tHead?.rows[0]?.cells||[])].forEach((th,i)=>{if(!th.textContent.trim())return;
+      th.setAttribute('aria-sort',so&&so.c===i?(so.d>0?'ascending':'descending'):'none');
+      th.innerHTML=`<button type="button" class="sortb" data-tsort="${i}">${th.innerHTML}<span aria-hidden="true">${so&&so.c===i?(so.d>0?' ▲':' ▼'):' ↕'}</span></button>`});
+    const cols=[...(tb.tHead?.rows[0]?.cells||[])].map((th,i)=>[i,th.textContent.replace(/[↕▲▼]/g,'').trim()]).filter(x=>x[1]);
+    const host=tb.closest('.scroll')||tb;
+    if(cols.length&&!host.previousElementSibling?.classList.contains('msort'))host.insertAdjacentHTML('beforebegin',`<div class="msort" data-tkey="${key}"><label>Sort by <select data-msort="${key}">${so?'':'<option value="">Choose a column</option>'}${cols.map(([i,l])=>`<option value="${i}"${so&&so.c===i?' selected':''}>${esc(l)}</option>`).join('')}</select></label>${so?`<button type="button" class="f" data-mdir="${key}" aria-label="Reverse the order">${so.d>0?'▲ Low to high':'▼ High to low'}</button>`:''}</div>`);
+    const body=tb.tBodies[0];if(!so||!body)return;
+    const groups=[];for(const tr of [...body.rows]){if(tr.classList.contains('det')&&groups.length)groups[groups.length-1].push(tr);else groups.push([tr])}
+    if(groups.length<2||groups.some(g=>g[0].querySelector('td.empty')))return;
+    groups.sort((a,b)=>{const x=tsortVal(a[0].cells[so.c]),y=tsortVal(b[0].cells[so.c]);
+      if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;
+      if(typeof x==='number'&&typeof y==='number')return (x-y)*so.d;
+      return String(x).localeCompare(String(y),'en',{numeric:true})*so.d});
+    groups.forEach(g=>g.forEach(tr=>body.appendChild(tr)))});
+}
+
+const stripMd=s=>s.replace(/\*\*/g,'').replace(/(^|\W)_(.+?)_(?=\W|$)/g,'$1$2').trim();
+const mdLine=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[^\w])_(.+?)_(?=[^\w]|$)/g,'$1<i>$2</i>');
+const TRADE_RE=/^(🔴 |🟡 )?\*\*(.+?) · (.+?)\*\* · P&L (.+)$/;
+const moneyV=s=>{const m=/([+-]?)\$([\d,]+(?:\.\d+)?)/.exec(s||'');if(!m)return 0;const v=parseFloat(m[2].replace(/,/g,''));return m[1]==='-'?-v:v};
+function accounts(sec){const broker=sec.key==='etrade'?'E*TRADE':'tastytrade',out=[];let cur=null;
+  for(const raw of (sec.text||'').split('\n')){const l=raw.trim();if(!l)continue;const m=TRADE_RE.exec(l);
+    if(m&&out.length){cur={ticker:m[2],label:m[3],pnl:m[4].trim(),flag:{'🔴 ':'urgent','🟡 ':'todo'}[m[1]||'']||'',lines:[],todos:[],account:out[out.length-1].title};out[out.length-1].trades.push(cur)}
+    else if(l.startsWith('**')&&l.split('·')[0].includes('…')){const p=l.split(' · ').map(stripMd);out.push({broker,title:p[0],stats:p.slice(1),trades:[],shares:''});cur=null}
+    else if(l.startsWith('**Shares (no options):**')&&out.length){out[out.length-1].shares=stripMd(l.split(':**')[1]);cur=null}
+    else if(cur&&l.startsWith('•'))cur.lines.push(l.slice(1).trim());else if(cur&&l.startsWith('→'))cur.todos.push(l.slice(1).trim())}
+  return out}
+const daysLeft=t=>{const d=t.lines.filter(x=>!x.includes('21-day')).flatMap(x=>[...x.matchAll(/\((\d+) days?\)/g)].map(m=>+m[1]));return d.length?Math.min(...d):null};
+const point=t=>{for(const x of t.lines){const m=/21-day point: (.+?) \(in (\d+) days?\)/.exec(x);if(m)return [m[1],+m[2]]}return null};
+const pastPoint=t=>t.todos.some(x=>x.includes('21 days'));
+function attention(secs){const out=[];
+  for(const s of secs){const name=s.title.split(' ').slice(1).join(' ');
+    if(s.error){out.push(['error',name,s.error.replace('Couldn\'t get this part: ',''),s.key]);continue}
+    if(s.key==='positions'||s.key==='etrade'){for(const a of accounts(s))for(const t of a.trades)for(const td of t.todos)out.push([t.flag==='urgent'?'urgent':'warn',t.ticker+' · '+t.label,td]);continue}
+    for(const raw of (s.text||'').split('\n')){const l=raw.trim();if(l.startsWith('⚠️'))out.push(['warn',name,stripMd(l.slice(2))]);else if(l.startsWith('→'))out.push(['urgent',name,stripMd(l.slice(1))])}}
+  const o={urgent:0,error:1,warn:2};return out.sort((a,b)=>o[a[0]]-o[b[0]])}
+const shortTitle=t=>t.split(' (')[0].replace(' & to-dos','');
+
+function todayView(){
+  const gate=macGate();const B=MAC.brief,busy=MAC.busy.brief||MAC.busy.speak||MAC.busy.post;
+  const head=`<div class="top"><div><h1>${B?mdLine(B.header.split('\n')[0]):'Today’s briefing'}</h1><p class="sub">${B?'From Jarvis, '+B.at.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'Jarvis reads your accounts, Option Harvest, calendar and email and puts the morning together. Read-only.'}</p></div></div>`;
+  if(gate&&!fromMac())return head+gate;
+  const bar=fromMac()?remoteBar('Read-only copy'):`<div class="bar"><button class="b" type="button" data-mac="brief" ${busy?'disabled':''}>${MAC.busy.brief?'Running…':'Run briefing'}</button>
+    <button class="b blue" type="button" data-mac="speak" ${!B||busy?'disabled':''}>Read aloud</button>
+    <button class="b ghost" type="button" data-mac="post" ${!B||busy?'disabled':''}>Post to Discord</button>
+    <span class="key"><button class="f" type="button" data-mac="etrade">Approve E*TRADE for today</button><button class="f" type="button" data-mac="ohlogin">Sign in to Option Harvest</button></span></div>
+    ${MAC.confirmPost?`<div class="sec confirm"><b>Post this briefing to #morning-briefing?</b><span><button class="b" type="button" data-mac="postyes">Post it</button> <button class="b ghost" type="button" data-mac="postno">Cancel</button></span></div>`:''}
+    ${MAC.msg.brief?`<p class="fine" role="status">${esc(MAC.msg.brief)}</p>`:''}
+    <p class="fine">${esc(MAC.msg.wake||(store.get('wakeOn')?'Harvest Desk opens by itself at 6:45 AM, Monday to Friday.':'Harvest Desk doesn’t open by itself.'))} Each day it runs the briefing, then sends your OH watchlist. <button class="f" type="button" data-mac="wake">${store.get('wakeOn')?'Turn off 6:45 AM opening':'Open at 6:45 AM on weekdays'}</button></p>`;
+  if(!B)return head+bar+'<section class="sec"><p class="note">Press <b>Run briefing</b> to get today’s briefing. The sign-in buttons open Terminal, the same as <code>jarvis --etrade-login</code> and <code>jarvis --oh-login</code>.</p></section>';
+  const items=attention(B.sections),i=Math.min(MAC.attnPick,B.sections.length);
+  const nav=[`<button type="button" class="nv${i===0?' on':''}" data-sec="0"><b>${items.length?'Needs attention · '+items.length:'All clear'}</b></button>`,
+    ...B.sections.map((s,k)=>{const n=s.error?'':items.filter(x=>x[0]!=='error'&&((s.key==='positions'||s.key==='etrade')?accounts(s).some(a=>a.trades.some(t=>t.todos.length&&x[1]===t.ticker+' · '+t.label)):x[1]===s.title.split(' ').slice(1).join(' '))).length;
+      return `<button type="button" class="nv${i===k+1?' on':''}" data-sec="${k+1}"><span>${esc(shortTitle(s.title))}</span>${s.error?'<span style="color:var(--red)">✕</span>':n?`<span style="color:var(--amber)">${n}</span>`:''}</button>`})].join('');
+  let body;
+  if(i===0){const H={urgent:['Do today','var(--red)','●'],error:['Couldn’t get','var(--red)','✕'],warn:['Keep an eye on','var(--amber)','●']};
+    body=items.length?['urgent','error','warn'].map(l=>{const rows=items.filter(x=>x[0]===l);return rows.length?`<h3 class="zh" style="color:${H[l][1]}">${H[l][0]}</h3><ul class="rules">${rows.map(([,w,x,key])=>`<li><span style="color:${H[l][1]};flex:none;width:16px">${H[l][2]}</span><span><b>${esc(w)}</b> · ${esc(x)}${l==='error'&&HINTS[key]?`<br><em>${esc(HINTS[key])}</em>`:''}</span></li>`).join('')}</ul>`:''}).join(''):'<h2>All clear</h2><p class="note">Nothing needs your attention today.</p>'}
+  else{const s=B.sections[i-1];body=`<h2>${esc(s.title)}</h2>`+(s.error?`<p style="color:var(--red)">${esc(s.error)}</p>${HINTS[s.key]?`<p class="fine">${esc(HINTS[s.key])}</p>`:''}`:`<div class="brief">${(s.text||'').split('\n').map(l=>l.trim()?`<div>${mdLine(l)}</div>`:'<div class="sp"></div>').join('')}</div>`+((s.key==='positions'||s.key==='etrade')?'<p class="fine"><a href="#positions">See these as a table in My Positions →</a></p>':''))}
+  return head+bar+`<div class="briefg"><div class="secnav" role="list" aria-label="Briefing sections">${nav}</div><section class="sec">${body}</section></div>`}
+
+function positionsView(){
+  const gate=macGate();const head=`<div class="top"><div><h1>My positions</h1><p class="sub">${ETR?'Your E*TRADE option trades with the 21-day playbook to-dos.':'tastytrade and E*TRADE option trades with the 21-day playbook to-dos, from Jarvis.'}</p></div></div>`;
+  if(gate&&!phoneMode())return head+gate;
+  const secs=phoneMode()?posSecs():(MAC.brief?.sections||[]).filter(s=>s.key==='positions'||s.key==='etrade');
+  const bar=phoneMode()?cloudBar(secs):`<div class="bar"><button class="b" type="button" data-mac="pos" ${MAC.busy.pos||MAC.busy.brief?'disabled':''}>${MAC.busy.pos?'Refreshing…':'Refresh positions'}</button>
+    <label class="tg"><input type="checkbox" data-mac="onlyTodo" ${MAC.onlyTodo?'checked':''}> Only trades with to-dos</label>
+    <span class="fine" role="status">${esc(MAC.msg.pos||(secs.length?'From the last run at '+MAC.brief.at.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):''))}</span>
+    <span class="key"><button class="f" type="button" data-mac="etrade">Approve E*TRADE for today</button></span></div>`;
+  if(!secs.length)return head+bar+(phoneMode()?(ETR?'<section class="sec"><p class="note">Tap <b>Approve E*TRADE</b> once a day: open the link, approve, and type the code E*TRADE shows. Your positions appear here, and the morning scan can run.</p></section>':'<section class="sec"><p class="note">Tap <b>Refresh positions</b> to get your tastytrade positions from the cloud. For E*TRADE, tap <b>Approve E*TRADE</b> once a day.</p></section>'):'<section class="sec"><p class="note">Press <b>Refresh positions</b>, or run the briefing on Today: one run fills both.</p></section>');
+  const accts=secs.filter(s=>!s.error).flatMap(accounts),errs=secs.filter(s=>s.error);
+  let trades=accts.flatMap(a=>a.trades);if(MAC.onlyTodo)trades=trades.filter(t=>t.todos.length);
+  const rank=t=>({urgent:2,todo:1}[t.flag]||0);trades.sort((a,b)=>rank(b)-rank(a)||(daysLeft(a)??999)-(daysLeft(b)??999));
+  const sel=trades.find(t=>t.ticker+'|'+t.label+'|'+t.account===MAC.posPick);
+  return head+bar+`<div class="tiles">${accts.map(a=>{const td=a.trades.filter(t=>t.todos.length).length;return `<div><span class="lab">${esc(a.broker)} · ${esc(a.title)}</span>${a.stats.map(x=>`<div>${esc(x)}</div>`).join('')}<div class="fine">${a.trades.length} trade(s)${td?` · <span style="color:var(--amber);font-weight:700">${td} with to-dos</span>`:''}</div></div>`}).join('')}
+    ${errs.map(s=>`<div style="border-color:var(--amber)"><span class="lab">${esc(s.title.split(' ').slice(1).join(' '))}</span><div style="color:var(--amber)">${esc(s.error.replace('Couldn\'t get this part: ',''))}</div>${HINTS[s.key]&&!phoneMode()?`<div class="fine">${esc(HINTS[s.key])}</div>`:''}</div>`).join('')}</div>
+  <div class="scroll zt"><table class="stack"><thead><tr><th>Alert</th><th>Ticker</th><th>Trade</th><th>Account</th><th class="n">Days left</th><th>21-day point</th><th class="n">P&amp;L</th><th>To-do</th></tr></thead><tbody>
+  ${trades.map(t=>{const id=t.ticker+'|'+t.label+'|'+t.account,d=daysLeft(t),p=point(t),pl=moneyV(t.pnl);
+    const pt=pastPoint(t)?'<b style="color:var(--red)">at/under 21 days</b>':p?`<span style="color:${p[1]<=5?'var(--amber)':'inherit'}">${esc(p[0])} · ${p[1]}d</span>`:'<span style="color:var(--mute)">—</span>';
+    return `<tr data-pos="${esc(id)}" tabindex="0" class="${rank(t)===2?'urg':''}${id===MAC.posPick?' on':''}"><td data-v="${rank(t)}">${rank(t)===2?'<span style="color:var(--red)">●</span>':rank(t)===1?'<span style="color:var(--amber)">●</span>':''}</td><td><b>${esc(t.ticker)}</b></td><td>${esc(t.label)}</td><td style="color:var(--mute)">${esc(t.account)}</td><td class="n">${d!=null?d+'d':'—'}</td><td data-v="${pastPoint(t)?-1:p?p[1]:''}">${pt}</td>
+    <td class="n" style="color:${pl>0?'var(--green)':pl<0?'var(--red)':'inherit'};font-weight:700">${esc(t.pnl)}</td><td>${t.todos.length?esc(t.todos[0])+(t.todos.length>1?` <span style="color:var(--mute)">(+${t.todos.length-1} more)</span>`:''):'<span style="color:var(--mute)">—</span>'}</td></tr>`}).join('')||`<tr><td colspan="8" class="empty">${MAC.onlyTodo?'Nothing needs managing.':'No open option trades.'}</td></tr>`}
+  </tbody></table></div>
+  ${sel?`<section class="sec"><h2>${esc(sel.ticker)} · ${esc(sel.label)} <span style="color:var(--mute);font-weight:400">· P&amp;L ${esc(sel.pnl)}</span></h2><ul class="rules">${sel.lines.map(x=>`<li><span style="flex:none;width:16px;color:var(--mute)">•</span><span>${esc(x)}</span></li>`).join('')}${sel.todos.map(x=>`<li><span style="flex:none;width:16px;color:var(--amber)">→</span><span style="color:var(--amber)">${esc(x)}</span></li>`).join('')}</ul></section>`:'<p class="fine">Click a trade to see its details.</p>'}
+  ${accts.some(a=>a.shares)?`<p class="fine">Shares (no options): ${accts.filter(a=>a.shares).map(a=>`<b>${esc(a.broker)}</b> ${esc(a.shares)}`).join(' · ')}</p>`:''}
+  <p class="fine">Red dot: act now (playbook). Amber dot: has a to-do. The 21-day point turns amber within 5 days and red once you’re at or under 21 days.</p>`}
+
+function macClick(e){
+  const b=e.target.closest('[data-mac]');
+  if(b&&b.tagName!=='INPUT'){const a=b.dataset.mac;
+    if(a==='allow')return macAllow();
+    if(a==='manage')return MAC.desk.permissions.manage().then(macInit).then(render).catch(e=>{MAC.msg.allow='Couldn’t open permissions: '+(e.message||e);render()});
+    if(a==='scan')return botScan();
+    if(a==='reload')return botLoad().then(render);
+    if(a==='all'){MAC.ticker=null;return render()}
+    if(a==='brief')return briefRun('');
+    if(a==='pos')return briefRun('positions,etrade');
+    if(a==='ohw')return ohwRead();
+    if(a==='wake')return wakeSetup(store.get('wakeOn')?'off':'on');
+    if(a==='ohwsend'){const w=MAC.ohw||store.get('ohw');if(!w||!w.tickers.length)return;MAC.busy.ohws=true;MAC.msg.ohw='Sending to the morning scan…';render();return ohwSend(w.tickers,true).then(m=>{MAC.busy.ohws=false;MAC.msg.ohw=m;render()})}
+    if(a==='speak')return briefSpeak();
+    if(a==='post'){MAC.confirmPost=true;return render()}
+    if(a==='postyes')return briefPost();
+    if(a==='postno'){MAC.confirmPost=false;return render()}
+    if(a==='etrade')return signIn('--etrade-login');
+    if(a==='ohlogin')return signIn('--oh-login');
+    return}
+  const sec=e.target.closest('[data-sec]');if(sec){MAC.attnPick=+sec.dataset.sec;return render()}
+  const tr=e.target.closest('[data-pick]');if(tr){MAC.pick=tr.dataset.pick===MAC.pick?null:tr.dataset.pick;return render()}
+  const z=e.target.closest('[data-ztk]');if(z){MAC.ticker=z.dataset.ztk===MAC.ticker?null:z.dataset.ztk;MAC.pick=null;return render()}
+  const p=e.target.closest('[data-pos]');if(p){MAC.posPick=p.dataset.pos===MAC.posPick?null:p.dataset.pos;return render()}
+}
+function macChange(e){const k=e.target.dataset?.mac;if(!k||e.target.type!=='checkbox')return false;MAC[k]=e.target.checked;if(k!=='onlyTodo')store.set(k,e.target.checked);render();return true}
+
+function render(){
+  if(ETR){for(const id of ['nToday','nBot']){const el=document.getElementById(id);if(el)el.hidden=true}if(/^(today|bot)$/.test(location.hash.slice(1))){history.replaceState(null,'','#finder')}}
+  const h=location.hash.slice(1)||'finder';
+  const r=trades.find(x=>anchor(x)===h), zr=h.startsWith('zone-')?trades.find(x=>zKey(x.t)===h):null;
+  const page=zr||h==='zones'?'zones':macView(h)?h:h==='alert'?'alert':'finder';
+  [['nToday','today'],['nFinder','finder'],['nBot','bot'],['nZones','zones'],['nPositions','positions'],['nOhw','ohwatch'],['nAlert','alert']].forEach(([id,p])=>document.getElementById(id)[page===p?'setAttribute':'removeAttribute']('aria-current','page'));
+  document.getElementById('scanTxt').textContent=(macView(h)&&MAC.bot&&MAC.bot.when?'WITI bot scan '+whenTxt(MAC.bot.when):mode==='live'?'Cloud scan '+SCAN.scannedLabel:'Sample data · Fri Dec 4');;document.getElementById('scanTxt').title=document.getElementById('scanTxt').textContent
+  zObs.forEach(o=>o.disconnect());zObs=[];
+  app.innerHTML=(scanMsg?`<div class="scanmsg" role="status">${esc(scanMsg)}</div>`:'')+(r?detail(r):zr?zoneDetail(zr):h==='zones'?zonesView():h==='today'?todayView():h==='bot'?botView():h==='positions'?positionsView():h==='ohwatch'?ohwView():h==='alert'?alertView():finder());tsortInit();
+  document.title=macView(h)?{today:'Today',bot:'WITI Bot',positions:'My positions'}[h]+' · Harvest Desk':r?r.t+' · Harvest Desk':zr?zr.t+' WITI · Harvest Desk':h==='zones'?'WITI zones · Harvest Desk':h==='alert'?'Discord alert · Harvest Desk':DESK.name;
+  if(page==='zones'){if(!ZD&&!zdErr&&mode==='live')zLoad().then(()=>{if(location.hash.slice(1)===h)render()});if(zr)drawCharts(zr)}
+}
+app.addEventListener('toggle',e=>{if(e.target.classList&&e.target.classList.contains('how'))store.set('howOpen',e.target.open)},true);
+app.addEventListener('change',e=>{if(e.target.matches('select[data-ohf]')){store.set('ohwF',{...(store.get('ohwF')||{}),sec:e.target.value});render();document.querySelector('select[data-ohf]')?.focus();return}const m=e.target.closest('[data-msort]');if(m){if(m.value==='')return;const key=m.dataset.msort,col=+m.value,tb=document.querySelector(`table[data-tkey="${key}"]`),all=store.get('tsort')||{};all[key]={c:col,d:tb&&tsortNumeric(tb,col)?-1:1};store.set('tsort',all);render();document.querySelector(`[data-msort="${key}"]`)?.focus();return}macChange(e)});
+app.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('tr[tabindex]')){e.target.click()}});
+app.addEventListener('input',e=>{if(e.target.id==='etcode'){MAC.etcode=e.target.value;return}if(e.target.id==='ohq'){const F={...(store.get('ohwF')||{}),q:e.target.value};store.set('ohwF',F);const pos=e.target.selectionStart;render();const q=document.getElementById('ohq');q.focus();q.setSelectionRange(pos,pos);return}if(e.target.id==='zq'){zQuery=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('zq');q.focus();q.setSelectionRange(pos,pos)}});
+app.addEventListener('click',e=>{
+  if(macClick(e)!==undefined||e.target.closest('[data-mac],[data-sec],[data-pick],[data-ztk],[data-pos]'))return;
+  if(e.target.closest('[data-phone="speak"]'))return phoneSpeak();
+  if(e.target.closest('[data-phone="brief"]'))return phoneAsk('brief');
+  if(e.target.closest('[data-phone="pos"]'))return phoneAsk('positions');
+  if(e.target.closest('[data-phone="bot"]'))return phoneAsk('bot');
+  if(e.target.closest('[data-ohpaste]')){const raw=document.getElementById('ohpaste')?.value||'';const tickers=ohwTickers({text:raw.split(/[\s,;|]+/).join('\n')}),info=ohwInfo({text:raw},tickers);
+    if(!tickers.length){MAC.msg.ohw='No tickers found in what you pasted.';return render()}
+    MAC.busy.ohws=true;MAC.msg.ohw='Saving '+tickers.length+' tickers…';render();
+    return ohwSend(tickers,true,info).then(m=>{MAC.busy.ohws=false;MAC.msg.ohw=m;MAC.ohwRemote={tickers,when:Date.now(),info};render()})}
+  if(e.target.closest('[data-phone="ohw"]'))return phoneAsk('ohw');
+  const cl=e.target.closest('[data-cloud]');
+  if(cl){const k=cl.dataset.cloud;if(k==='refresh')return cloudAsk('refresh');if(k==='etstart')return cloudAsk('etrade_start');
+    if(k==='etsend'){const v=(document.getElementById('etcode')?.value||'').trim();if(!/^[A-Za-z0-9]{4,12}$/.test(v)){MAC.cloudMsg='Type the short code E*TRADE shows after you approve.';return render()}return cloudAsk('etrade_finish',v)}}
+  const md=e.target.closest('[data-mdir]');
+  if(md){const key=md.dataset.mdir,all=store.get('tsort')||{};if(all[key]){all[key].d=-all[key].d;store.set('tsort',all);render();document.querySelector(`[data-mdir="${key}"]`)?.focus()}return}
+  const ts=e.target.closest('[data-tsort]');
+  if(ts){const tb=ts.closest('table'),key=tb.dataset.tkey,col=+ts.dataset.tsort,all=store.get('tsort')||{},cur=all[key];
+    all[key]={c:col,d:cur&&cur.c===col?-cur.d:(tsortNumeric(tb,col)?-1:1)};store.set('tsort',all);render();
+    document.querySelector(`table[data-tkey="${key}"] [data-tsort="${col}"]`)?.focus();return}
+  const of=e.target.closest('button[data-ohf]');
+  if(of){const F={q:'',sec:'',u50:false,mv:'all',...(store.get('ohwF')||{})},k=of.dataset.ohf;if(k==='u50')F.u50=!F.u50;if(k==='mv')F.mv=of.dataset.v;store.set('ohwF',F);render();document.querySelector(`button[data-ohf="${k}"][data-v="${k==='mv'?F.mv:F.u50?'0':'1'}"]`)?.focus();return}
+  const os=e.target.closest('[data-ohs]');
+  if(os){const k=os.dataset.ohs,cur=store.get('ohwSort')||{k:'ann',d:-1};const nx={k,d:cur.k===k?-cur.d:(k==='t'||k==='zone'||k==='s'?1:-1)};store.set('ohwSort',nx);render();document.querySelector(`[data-ohs="${k}"]`)?.focus();return}
+  const zf=e.target.closest('[data-zf]');
+  if(zf){zFilter=zf.dataset.zf;store.set('zfilter',zFilter);render();document.querySelector(`[data-zf="${zFilter}"]`)?.focus();return}
+  const f=e.target.closest('[data-f]');
+  const kf=e.target.closest('[data-k]');
+  if(kf){kindF=kf.dataset.k;store.set('kindF',kindF);render();document.querySelector(`[data-k="${kindF}"]`)?.focus();return}
+  if(f){filter=f.dataset.f;store.set('filter',filter);render();document.querySelector(`[data-f="${filter}"]`)?.focus();return}
+});
+document.getElementById('scanBtn').addEventListener('click',async()=>{
+  if(MAC.busy.scan){location.hash='bot';return}
+  if(MAC.state!=='granted'&&MAC.desk?.permissions&&MAC.state!=='denied'){location.hash='bot';await macAllow()}
+  if(MAC.state==='granted'){if(location.hash!=='#bot')location.hash='bot';if(!MAC.busy.scan)botScan();return}
+  if(MAC.state==='denied'){location.hash='bot';return}
+  cloudScan()});
+// Phone / browser: Scan now starts the cloud scan through a Claude scheduled task ("Harvest Desk: Scan now from phone").
+// That task runs the GitHub scan (no Discord post) and copies the results here, about 25–30 minutes later.
+const SCAN_TRIGGER=DESK.scanTrigger;
+async function cloudScan(){
+  const last=store.get('cloudScanAt');
+  if(last&&Date.now()-last<40*60e3){scanMsg='Cloud scan started at '+new Date(last).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'. Results land here in about 25–30 minutes: reopen the page then.';return render()}
+  const btn=document.getElementById('scanBtn');btn.disabled=true;scanMsg='Starting the cloud scan…';render();
+  let mcp=null;try{mcp=await window.claude?.use?.('mcp')}catch(e){}
+  if(!mcp){btn.disabled=false;scanMsg='Scan now can’t start a scan from this window. Open Harvest Desk in the Claude app or at claude.ai, signed in.';return render()}
+  try{
+    await mcp.callTool('Claude Code Remote','fire_trigger',{trigger_id:SCAN_TRIGGER});
+    store.set('cloudScanAt',Date.now());
+    scanMsg='Cloud scan started. Results land here in about 25–30 minutes: reopen the page then. Nothing posts to Discord.';
+  }catch(e){
+    const c=e&&e.code;
+    scanMsg=c==='approval_required'||c==='not_in_manifest'||c==='consent_required'?'Scan now needs your OK to use Claude Code. Tap Scan now again and choose Allow.'
+      :c==='server_not_connected'||c==='needs_reauth'?'Scan now needs Claude Code on your account. Sign in at claude.ai/code once, then try again.'
+      :c==='server_unavailable'||c==='upstream_error'?'Claude didn’t answer. The scan may or may not have started: wait a minute, then reopen the page before trying again.'
+      :'Couldn’t start the scan'+(e&&e.message?': '+e.message:'')+'.';
+  }
+  btn.disabled=false;render();
+}
+let rw=innerWidth,rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(innerWidth!==rw&&location.hash.startsWith('#trade-')){rw=innerWidth;render()}},200)});
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+macInit().then(()=>{if(MAC.state==='none'||MAC.state==='install')return briefLoad()}).then(()=>{const h0=location.hash.slice(1);if(!macView(h0))return;
+  // Not in the Mac app (phone, browser): open on Trade Finder instead of a tab that needs the iMac
+  if((MAC.state==='none'||MAC.state==='install')&&!(h0==='positions'||h0==='bot'||h0==='ohwatch'||(h0==='today'&&MAC.brief))){history.replaceState(null,'','#finder');scrollTo(0,0)}
+  render()});
+render();
+}
+</script>
+<script type="module">
+// Desktop app: install button in the browser, icon and Ready badge in the app's own window.
+const desktop = await window.claude?.use?.("desktop");
+const btn = document.getElementById("appBtn");
+function icon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#0D1117"; g.beginPath(); g.roundRect(0, 0, 256, 256, 56); g.fill();
+  g.scale(256 / 24, 256 / 24); g.translate(2.4, 1.6); g.scale(0.8, 0.8);
+  g.strokeStyle = "#3FB950"; g.lineWidth = 2; g.lineCap = "round"; g.lineJoin = "round";
+  ["M12 21V9", "M12 13c-3 0-5-2-5-5 3 0 5 2 5 5z", "M12 10c0-3 2-5 5-5 0 3-2 5-5 5z", "M5 21h14"]
+    .forEach(d => g.stroke(new Path2D(d)));
+  return c.toDataURL("image/png");
+}
+if (desktop && desktop.app) {
+  desktop.app.dock.setIcon(icon()).catch(console.error);
+  try {
+    const scan = JSON.parse(document.getElementById("scan").textContent || "null");
+    const ready = (scan && scan.trades || []).filter(t => t.tone === "ready").length;
+    desktop.app.dock.setBadge(ready ? String(ready) : "").catch(() => {});
+  } catch (e) {}
+} else if (desktop && desktop.install) {
+  const offer = state => {
+    if (state === "opened" || state === "cancelled") return;
+    const open = state === "installed" && desktop.install.open;
+    if (!open && state !== "available") { btn.hidden = true; return; }
+    btn.textContent = open ? "Open app" : "Install as app";
+    btn.hidden = false;
+    btn.onclick = () => desktop.install[open ? "open" : "request"]().then(offer, console.error);
+  };
+  desktop.install.state().then(offer, () => {});
+}
+</script>
+</body>
+</html>

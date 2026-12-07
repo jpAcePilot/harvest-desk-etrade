@@ -1,0 +1,4 @@
+tastytrade==13.2.3
+pytest==8.4.2
+requests-oauthlib==2.0.0
+cryptography==44.0.0

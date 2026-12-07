@@ -1,0 +1,46 @@
+# Harvest Desk settings (E*TRADE edition). Edit these, commit, and the next morning scan uses them.
+
+[data]
+# Where the scan gets market data: "etrade" (quotes, option chains, balances) with weekly price history
+# from Alpaca's free market data. Needs the ETRADE_KEY, ETRADE_SECRET, ALPACA_KEY_ID and ALPACA_SECRET_KEY secrets.
+provider = "etrade"
+# Rules come from the Option Harvest cheat sheet (Knowledge Coach) and the
+# Option Harvest Calculator spreadsheet.
+
+[account]
+# Used only if the scan can't read your account value from E*TRADE (for example before today's approval).
+portfolio_value = 100000
+
+[rules]
+min_dte = 45                    # enter 45 to 53 days out
+max_dte = 53
+target_dte = 50
+harvest_min_annualized = 16.0   # Great and Double Harvest floor, % a year
+harvest_max_position_pct = 11.0 # cost basis x 100 as % of portfolio, per Great/Double Harvest
+note_min_protection = 15.0      # Structured Note: (price - short strike) / price
+note_min_annualized_short = 80.0  # yield on risk, trades of 90 days or less
+note_min_annualized_long = 25.0   # yield on risk, 6 months or longer
+note_short_term_max_dte = 90
+note_long_dte = 180             # long Structured Note: first expiration at least this many days out (25%/yr floor)
+note_mid_dte = 60               # a second short Structured Note, nearest this many days out (80%/yr floor)
+note_width_pct = 5.0            # Structured Note put spread: long put about this % of the price under the short put
+note_max_loss_pct = 1.0         # max loss per note as % of portfolio (10% of the 10% bucket)
+note_max_credit_of_width = 60.0 # a credit above this % of the spread width usually means bad quotes
+dh_call_delta_low = 0.40        # Double Harvest short call at about 40 to 45 delta
+dh_call_delta_high = 0.45
+earnings_block_days = 7         # earnings this close: blocked
+price_wait_pct = 10.0           # price this far above the zone top: don't price yet, wait
+verify_recent_test_weeks = 4    # a wick into the zone this recently: verify on the chart
+
+[witi]
+lookback_weeks = 260            # how far back to look for base candles (5 years)
+departure_body_vs_median = 1.5  # departure body at least this x the median weekly body
+strong_departure_vs_median = 2.5  # below this the departure is "small": verify it
+
+[scan]
+# Tickers to scan: your OH Alpha Report watchlist, pasted in Harvest Desk (OH Watchlist tab) and saved here,
+oh_watchlist_file = "oh_watchlist.txt"
+# plus an optional CSV with a Ticker column ("" = none),
+watchlist_file = ""
+# and, only if neither has any tickers, this starter list.
+watchlist = ["AAPL", "MSFT", "AMD", "BAC", "JPM", "PFE", "UBER", "SOFI", "MU", "TSLA"]

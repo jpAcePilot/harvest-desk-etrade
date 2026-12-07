@@ -1,0 +1,81 @@
+name: Morning scan
+
+on:
+  schedule:
+    # 6:45 AM Pacific (9:45 AM New York), year round. GitHub runs on UTC, so both
+    # times are listed and the first step skips the one that isn't 6:45 in California.
+    - cron: "45 13 * * 1-5"
+    - cron: "45 14 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      post_to_discord:
+        description: Post the summary to Discord
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: morning-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Only at 6:45 AM Pacific time
+        id: when
+        run: |
+          # minutes past 6:00 AM in California; GitHub can start a scheduled run late
+          m=$(( 10#$(TZ=America/Los_Angeles date +%H) * 60 + 10#$(TZ=America/Los_Angeles date +%M) - 360 ))
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ $m -lt 0 ] || [ $m -ge 100 ]; }; then
+            echo "run=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.when.outputs.run == 'yes'
+      - uses: actions/setup-python@v5
+        if: steps.when.outputs.run == 'yes'
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        if: steps.when.outputs.run == 'yes'
+        run: pip install -r requirements.txt
+      - name: Test the rules
+        if: steps.when.outputs.run == 'yes'
+        run: python -m pytest -q
+      - name: Today's E*TRADE access (encrypted, from Approve E*TRADE)
+        if: steps.when.outputs.run == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=etrade-state&per_page=1" --jq '.artifacts[0] | select(.expired==false) | .id' || true)
+          if [ -n "$id" ]; then gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > st.zip && unzip -o -q st.zip && rm st.zip; fi
+      - name: Scan
+        id: scan
+        if: steps.when.outputs.run == 'yes'
+        env:
+          ETRADE_KEY: ${{ secrets.ETRADE_KEY }}
+          ETRADE_SECRET: ${{ secrets.ETRADE_SECRET }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ (github.event_name == 'schedule' || inputs.post_to_discord) && secrets.DISCORD_WEBHOOK_URL || '' }}
+          DESK_URL: ${{ vars.DESK_URL }}
+        run: |
+          rc=0; python -m scanner.scan || rc=$?
+          # 3 = E*TRADE not approved today: the scan posted a reminder to Discord; nothing to save
+          if [ $rc -eq 3 ]; then echo "skip=yes" >> "$GITHUB_OUTPUT"; echo "::warning::E*TRADE needs today's approval: Approve E*TRADE in Harvest Desk, then Scan now."; exit 0; fi
+          exit $rc
+      - name: Save the report
+        if: steps.when.outputs.run == 'yes' && steps.scan.outputs.skip != 'yes'
+        run: |
+          git config user.name "harvest-desk-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/scan.json docs/zones.json docs/index.html
+          git diff --cached --quiet || git commit -m "Morning scan $(TZ=America/Los_Angeles date +%F)"
+          git pull --rebase origin main && git push
