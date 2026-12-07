@@ -1,6 +1,6 @@
 # Instructions for Claude: set up Harvest Desk (E*TRADE edition) for the owner of this repository
 
-The owner followed SETUP.md parts 1–4 and asked you to do part 5. Work in this repository's checkout.
+The owner followed SETUP.md steps 1–4 and asked you to do step 5. Work in this repository's checkout.
 Below, `{REPO}` is this repository's `owner/name` (from `git remote get-url origin` or `gh repo view`),
 `{DIR}` is the absolute path of this checkout, and `{SLUG}` is the artifact slug you get in step 3.
 
@@ -16,7 +16,7 @@ Ground rules for everything here and for every scheduled task you create:
 1. `pip install -r requirements.txt`, then `python -m pytest -q`: all tests must pass.
 2. List the Actions secret **names** (never values): `gh api repos/{REPO}/actions/secrets --jq '.secrets[].name'`.
    Expect `ETRADE_KEY`, `ETRADE_SECRET`, `ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, `DISCORD_WEBHOOK_URL`.
-   If any are missing, tell the owner which, and point them to SETUP.md part 4. Don't continue until they're
+   If any are missing, tell the owner which, and point them to SETUP.md step 4. Don't continue until they're
    added (they can tell you when).
 3. Check `config.toml` has `[data] provider = "etrade"`.
 
@@ -79,5 +79,5 @@ Replace `{REPO}`, `{DIR}` and `{SLUG}` in the prompts. Use the names given.
 
 ## 6. Hand over
 
-Give the owner the app link and SETUP.md part 6 (first run) as numbered steps. Tell them each page update
+Give the owner the app link and SETUP.md step 6 (first run) as numbered steps. Tell them each page update
 may ask them to click **Allow** for the page's database and Claude Code use, and that's expected.
