@@ -331,7 +331,7 @@ function card(r,i){
   <div class="row"><div>
     <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="lab">#${i+1}</span><span class="tk gt">${esc(r.t)}</span><span style="color:var(--soft)">${$(r.p)}</span></div>
     <div style="font-size:13px;color:var(--mute);margin-top:2px">${priced(r)?esc(r.s)+' · '+esc(legsShort(r))+' · '+esc(r.exp)+' · '+r.days+'d':'Not priced yet'}</div>
-  </div><span class="pill">${esc(r.status)}</span></div>
+  </div><div style="flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="pill">${esc(r.status)}</span>${fitsSmall(r)?'':'<span class="pill" style="background:rgba(227,161,59,0.14);color:#E3A13B" title="Over the 11% position cap or 1% max loss for a $10,000 account">Over $10K limits</span>'}</div></div>
   <div class="well">
     <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute)"><span>WITI zone ${$(r.zl)}–${$(r.zh)}</span><span style="color:${distC};font-weight:600">${dist}</span></div>
     <div class="ruler" role="img" aria-label="Price ${$(r.p)}, zone ${$(r.zl)} to ${$(r.zh)}${b!=null?', cost basis '+$(b):''}">
@@ -355,18 +355,14 @@ function card(r,i){
   <div class="foot"><span>Setup score <b style="color:var(--ink)">${esc(r.score)}</b>/100</span><a class="b blue" href="#${anchor(r)}">Details</a></div>
 </article>`}
 
-// "Hide over $10K limits": would this setup break the 11% position cap or the 1% max loss in a $10,000 account?
+// "Over $10K limits" label: would this setup break the 11% position cap or the 1% max loss in a $10,000 account?
 const SMALL=10000;
 const money1=t=>{const m=String(t||'').match(/\$([\d,]+(?:\.\d+)?)/);return m?Number(m[1].replace(/,/g,'')):null};
 function fitsSmall(r){
   const c=(Array.isArray(r.checks)?r.checks:[]).find(x=>/cap|Max loss/.test(x[1]||''));
   if(c&&/Max loss/.test(c[1])){const v=money1(c[2]);return v==null||v<=SMALL*(SCAN?.rules?.note_max_loss_pct??1)/100}
   const v=c?money1(c[2]):(priced(r)&&cb(r)!=null?cb(r)*100:null);return v==null||v<=SMALL*CAP/100}
-let hideBig=store.get('hideBig')===true;
 function finder(){
-  const all=trades,trades_=hideBig?all.filter(fitsSmall):all,nBig=all.length-all.filter(fitsSmall).length;
-  return finderView(trades_,nBig)}
-function finderView(trades,nBig){
   const ranked=[...trades].sort((a,b)=>b.score-a.score);
   const defs=[['all','All'],['ready','Ready'],['verify','Verify WITI'],['watch','Close'],['blocked','Blocked']];
   const KINDS=[['any','All types'],['gh','Great Harvest'],['dh','Double Harvest'],['note','Structured Note']];
@@ -384,8 +380,7 @@ function finderView(trades,nBig){
     <div class="st"><small>Ready</small><b style="color:var(--green)">${trades.filter(r=>tone(r)==='ready').length}</b></div>
     ${DEMO&&!DESK.showAccount?'':`<div class="st"><small>Buying power free</small><b>${SCAN&&mode==='live'&&SCAN.buyingPower!=null?k$(SCAN.buyingPower):'—'}</b></div>`}
   </div></div>
-  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}
-    <button type="button" class="f" data-big="1" aria-pressed="${hideBig}" title="Hide setups over the 11% position cap or 1% max loss for a $10,000 account">${hideBig?'✓ ':''}Hide over $10K limits · ${nBig}</button></div>
+  <div class="bar" role="group" aria-label="Trade type">${KINDS.map(([id,l])=>`<button type="button" class="f" data-k="${id}" aria-pressed="${kindF===id}">${l} · ${id==='any'?trades.length:trades.filter(r=>r.kind===id&&r.s!=='Not priced').length}</button>`).join('')}</div>
   <div class="bar" role="group" aria-label="Filter trades">${defs.map(([id,l])=>`<button type="button" class="f" data-f="${id}" aria-pressed="${filter===id}">${l} · ${id==='all'?pool.length:pool.filter(r=>tone(r)===id).length}</button>`).join('')}
     <div class="key"><span><span class="dot" style="background:#3FB950"></span>Ready: passes every rule</span><span><span class="dot" style="background:#6CB6FF"></span>Check the weekly chart</span><span><span class="dot" style="background:#E3A13B"></span>Close, one thing off</span><span><span class="dot" style="background:#FF7B72"></span>Blocked</span></div></div>
   <div class="grid">${shown.map(r=>card(r,ranked.indexOf(r))).join('')||`<div class="empty">No ${kindF==='any'?'trades':esc(KINDS.find(k=>k[0]===kindF)[1])+' trades'} in this group today.</div>`}</div>
@@ -1177,7 +1172,6 @@ app.addEventListener('click',e=>{
   if(zf){zFilter=zf.dataset.zf;store.set('zfilter',zFilter);render();document.querySelector(`[data-zf="${zFilter}"]`)?.focus();return}
   const f=e.target.closest('[data-f]');
   const kf=e.target.closest('[data-k]');
-  if(e.target.closest('[data-big]')){hideBig=!hideBig;store.set('hideBig',hideBig);render();document.querySelector('[data-big]')?.focus();return}
   if(kf){kindF=kf.dataset.k;store.set('kindF',kindF);render();document.querySelector(`[data-k="${kindF}"]`)?.focus();return}
   if(f){filter=f.dataset.f;store.set('filter',filter);render();document.querySelector(`[data-f="${filter}"]`)?.focus();return}
 });
